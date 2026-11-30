@@ -26,10 +26,10 @@
     </div>
     <div class="sp-btns" style="margin-top:4px"><button class="sp-btn" @click="addCard">＋ 添加数据卡</button></div>
   </div>
-  <div class="sp-sec"><h4>大屏·展示项</h4>
-    <div class="sp-tip">勾选的场景 / 脚本、添加的实体会在展示页的展示项条里单行横滚显示；按楼层独立配置</div>
+  <div class="sp-sec"><h4>大屏·快捷操作</h4>
+    <div class="sp-tip">勾选的场景 / 脚本、添加的实体会在展示页的快捷操作条里单行横滚显示；按楼层独立配置</div>
     <div class="sp-btns">
-      <button class="sp-btn" @click="openDispCfg">⚙ 配置大屏展示项</button>
+      <button class="sp-btn" @click="openDispCfg">⚙ 配置大屏快捷操作</button>
     </div>
     <div class="sp-row" style="margin-top:8px"><label>已选</label><input disabled :value="dispCountText"></div>
   </div>
@@ -76,7 +76,7 @@ export default {
     /* 展示项清单在 DispCfgModal，这里只留「已选」摘要 */
     dispCountText() {
       const d = (this.cur && this.cur.display) || {};
-      return ((d.displayItems || []).length) + ' 个展示项';
+      return ((d.displayItems || []).length) + ' 个快捷操作';
     },
   },
   methods: {

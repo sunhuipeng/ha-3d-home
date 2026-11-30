@@ -2,7 +2,7 @@
   <div id="dispCfgModal" class="modal" v-show="open">
     <div class="modal-box disp-cfg">
       <div class="modal-head"><h2>展示大屏 · 快捷操作</h2><button class="close" @click="$emit('close')">×</button></div>
-      <div class="sp-tip" style="margin-bottom:10px">勾选的场景 / 脚本、添加的实体都会出现在展示页的展示项条里（单行横滚，可点击）；按楼层独立配置</div>
+      <div class="sp-tip" style="margin-bottom:10px">勾选的场景 / 脚本、添加的实体都会出现在展示页的快捷操作条里（单行横滚，可点击）；按楼层独立配置</div>
 
       <div class="dcm-cols">
       <section class="dcm-col">
@@ -76,7 +76,7 @@
   <div class="modal sort-modal" v-show="sortOpen">
     <div class="modal-box sort-box">
       <div class="modal-head"><h2>快捷操作 · 调整顺序&名称</h2><button class="close" @click="sortOpen = false">×</button></div>
-      <div class="sp-tip" style="margin-bottom:10px">列表顺序即展示页从左到右的排列；用 ↑ ↓ 调整，✎ 可自定义显示名（清空即恢复默认），改动即时保存。</div>
+      <div class="sp-tip" style="margin-bottom:10px">列表顺序即展示页从左到右的排列；用 ↑ ↓ 调整，✎ 可自定义显示名（清空即恢复默认），✕ 移除该项（如 HA / 居控中枢后台已删掉的失效项），改动即时保存。</div>
       <div class="sort-list">
         <div class="sort-row" v-for="(it, i) in items" :key="it.eid">
           <span class="sort-no">{{ i + 1 }}</span>
@@ -93,6 +93,8 @@
             <button class="tb-btn tiny" @click="startRename(it)" title="自定义显示名">✎</button>
             <button class="tb-btn tiny" :disabled="i === 0" @click="move(i, -1)" title="上移">↑</button>
             <button class="tb-btn tiny" :disabled="i === items.length - 1" @click="move(i, 1)" title="下移">↓</button>
+            <!-- 删除：HA / 居控中枢后台已删的项在这里手动移除（自动比对不做，避免误删） -->
+            <button class="tb-btn tiny danger" @click="remove(it.eid)" title="从快捷操作中移除此页签">✕</button>
           </div>
         </div>
         <div class="sp-empty" v-if="!items.length">还没有添加快捷操作，先在配置里勾选或添加</div>
@@ -338,6 +340,8 @@ export default {
 .sort-kind { font-size: 10px; color: var(--ink2); font-weight: 400; border: 1px solid var(--line); border-radius: 8px; padding: 0 5px; margin-left: 4px; }
 .sort-ops { flex: none; display: flex; gap: 4px; }
 .sort-ops .tb-btn { padding: 4px 9px; }
+.sort-ops .tb-btn.danger { color: var(--danger, #d64545); }
+.sort-ops .tb-btn.danger:hover { background: var(--danger-soft, rgba(214, 69, 69, .12)); }
 /* 自定义显示名：行内编辑输入框 + 「已自定义」小标 */
 .rename-input { width: 100%; max-width: 240px; font-size: 13px; font-weight: 600; padding: 4px 8px; border: 1px solid var(--blue, #4a90d9); border-radius: 8px; background: var(--card-tile); color: var(--ink); outline: none; }
 .rename-ok { font-size: 10px; color: var(--blue, #4a90d9); margin-left: 6px; }
