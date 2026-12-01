@@ -45,10 +45,15 @@ test('parseHistory：state/last_changed 键、秒级时间戳、空串丢弃、u
   assert.equal(p[1].s, 'unavailable');            // 枚举有效态，不丢
 });
 
-test('seriesMode：全数值 → number，含非数值 → enum，空 → number', () => {
+test('seriesMode：全数值 → number；unknown/unavailable 只当链路抖动跳过，不改变数值判定；真枚举 → enum', () => {
   assert.equal(seriesMode([{ s: '1' }, { s: '2.5' }]), 'number');
   assert.equal(seriesMode([{ s: 'on' }, { s: 'off' }]), 'enum');
-  assert.equal(seriesMode([{ s: '23' }, { s: 'unknown' }]), 'enum');
+  /* 2026-12-01 修复：数值传感器混进 unavailable/unknown 不再整条判成 enum
+     （原判法会把大屏功率曲线退化成画不出来的阶梯图） */
+  assert.equal(seriesMode([{ s: '23' }, { s: 'unknown' }, { s: '18' }]), 'number');
+  assert.equal(seriesMode([{ s: 'unavailable' }, { s: '1850.06' }]), 'number');
+  /* 真枚举（on/off、档位）不受影响 */
+  assert.equal(seriesMode([{ s: 'on' }, { s: 'unknown' }, { s: 'off' }]), 'enum');
   assert.equal(seriesMode([]), 'number');
 });
 
@@ -89,10 +94,30 @@ test('seriesBounds：正常量程留 8% 余量；恒定值给 ±5%；0 值给 ±
   assert.equal(seriesBounds([]).empty, true);
 });
 
-test('enumBounds：档位中心留半格，首尾档有空间画', () => {
-  const b = enumBounds([{ label: 'a', level: 0 }, { label: 'b', level: 1 }, { label: 'c', level: 2 }]);
+test('enumBounds：档位中心留半格；时间量程取点集真实首末（2026-12-01 修复）', () => {
+  const levels = [{ label: 'a', level: 0 }, { label: 'b', level: 1 }, { label: 'c', level: 2 }];
+  const b = enumBounds(levels, [{ t: 1000, v: 2 }, { t: 5000, v: 0 }]);
   assert.equal(b.min, -0.5);
   assert.equal(b.max, 2.5);
+  /* 原实现 t0/t1 占位为 0 → 折线 x 坐标乘成天文数字飞出画面、X 轴落在纪元 0 的 08:00 */
+  assert.equal(b.t0, 1000);
+  assert.equal(b.t1, 5000);
+  /* 无点时回退占位（模板走空态，不参与绘制） */
+  const empty = enumBounds(levels, []);
+  assert.equal(empty.t0, 0);
+  assert.equal(empty.t1, 0);
+});
+
+test('回归（2026-12-01 大屏）：枚举模式的折线 x 坐标必须落在 viewBox 内', () => {
+  const levels = [{ label: '17.0', level: 0 }, { label: 'unavailable', level: 1 }, { label: '1850.06', level: 2 }];
+  const points = [
+    { t: Date.parse('2026-11-30T08:00:00+08:00'), v: 0 },
+    { t: Date.parse('2026-12-01T08:00:00+08:00'), v: 2 },
+  ];
+  const b = enumBounds(levels, points);
+  const xy = mapPoints(points, b, 260, 72, 6);
+  assert.ok(xy.every((p) => p[0] >= 0 && p[0] <= 260), 'x 全部在画面内：' + xy.map((p) => p[0]));
+  assert.deepEqual(formatAxisTimes(b.t0, b.t1), ['昨 08:00', '今 08:00']);
 });
 
 test('mapPoints：y 轴翻转，值越大 y 越小；落在 viewBox 内', () => {

@@ -44,10 +44,15 @@ export function parseHistory(result) {
 }
 
 /* 模式判定：所有状态都能转有限数值 → 'number'（折线），否则 'enum'（阶梯线）。
+ * unknown/unavailable 是链路抖动（HA 重启 / 集成重连）的常见采样，不代表实体
+ * 真的是「档位」——数值传感器混进一条 unavailable 就整条判成 enum，折线会退化
+ * 成根本画不出来的阶梯图（2026-12-01 大屏实测踩坑）。这里跳过它们再判，
+ * 真正的枚举实体（on/off、heating/eco）不受影响。
  * 空序列归到 'number'，让调用方走同一个空态渲染。 */
 export function seriesMode(raw) {
   if (!raw || !raw.length) return 'number';
   for (const p of raw) {
+    if (p.s === 'unknown' || p.s === 'unavailable') continue;
     const v = Number(p.s);
     if (p.s === '' || !Number.isFinite(v)) return 'enum';
   }
@@ -112,10 +117,19 @@ export function seriesBounds(points) {
 }
 
 /* 枚举模式的 y 档位：index 0 放最上，逐级往下。level 越大越靠上（与数值一致），
- * 所以直接给每档一个中心数值 level，交给 seriesBounds + mapPoints 即可。 */
-export function enumBounds(levels) {
+ * 所以直接给每档一个中心数值 level，交给 seriesBounds + mapPoints 即可。
+ * 时间量程取点集的真实首末 —— 2026-12-01 修复：原来 t0/t1 占位为 0，
+ * mapPoints 会把 x 全算成 1.7e12 级的天文数字，折线整个飞出画面
+ * （表现：网格和坐标轴都在、线没了，X 轴两端都是纪元 0 的 08:00）。 */
+export function enumBounds(levels, points) {
   if (!levels || !levels.length) return seriesBounds([]);
-  return { min: -0.5, max: levels.length - 0.5, t0: 0, t1: 0, span: levels.length, empty: false };
+  let t0 = Infinity, t1 = -Infinity;
+  for (const p of points || []) {
+    if (p.t < t0) t0 = p.t;
+    if (p.t > t1) t1 = p.t;
+  }
+  if (!Number.isFinite(t0)) { t0 = 0; t1 = 0; }   // 无点：模板走空态，量程给占位即可
+  return { min: -0.5, max: levels.length - 0.5, t0, t1, span: levels.length, empty: false };
 }
 
 /* 映射到 SVG viewBox 坐标（y 轴翻转：值越大 y 越小）。

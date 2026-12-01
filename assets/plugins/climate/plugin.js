@@ -80,16 +80,14 @@ PluginEngine.register({
     const at = st.attributes || {};
     const tgt = st.state !== 'off' && at.temperature != null ? ' ' + Math.round(at.temperature) + '°' : '';
     return PluginEngine.baseStateText(st, m) + tgt + PluginEngine.fieldBits(obj, get, [
-      ['humidityEntity', (s, n) => (n != null ? '湿度 ' + Math.round(n) + '%' : '')],
-      ['outdoorEntity', (s, n) => (n != null ? '室外 ' + Math.round(n) + '°' : '')],
+      ['powerEntity', (s, n) => (n != null ? Math.round(n) + 'W' : '')],
     ]);
   },
 
-  /* 扩展实体（可选）: 室内湿度 / 室外温度。
-   * 空调本体通常只报室温，湿度与室外温度是独立实体；绑上后显示在机身屏幕与标签上。 */
+  /* 扩展实体（可选）: 功率计。空调本体通常只报室温（current_temperature），
+   * 功率来自计量插座；绑上后功率显示在机身屏幕与标签。 */
   fields: [
-    { key: 'humidityEntity', label: '室内湿度', domains: ['sensor'], placeholder: 'sensor.xxx（%，可选）', tip: '显示在机身屏幕右下与标签' },
-    { key: 'outdoorEntity', label: '室外温度', domains: ['sensor'], placeholder: 'sensor.xxx（°C，可选）', tip: '显示在标签，便于对比室内外' },
+    { key: 'powerEntity', label: '功率', domains: ['sensor'], placeholder: 'sensor.xxx（W，可选）', tip: '所接计量插座的实时功率，显示在机身屏幕右下与标签' },
   ],
 
   /* 2D 简笔: 按造型区分 —— ac_wall 壁挂内机（长条）/ ac_floor 柜机（方身+竖栅条） */
@@ -125,8 +123,7 @@ PluginEngine.register({
                   { value: 'dry', label: '除湿' }, { value: 'fan_only', label: '送风' }, { value: 'off', label: '关闭' }] }],
                   
       [{ type: 'range', lock: true, attr: 'temperature', action: 'set_temperature', param: 'temperature', label: '设定温度', min: 16, max: 30, step: 0.5, unit: '°C', columns: 4, require: 'temperature' }],
-      [{ type: 'label', attr: 'current_temperature', label: '当前温度', unit: '°C', columns: 2 },
-       { type: 'label', key: 'humidityEntity', label: '室内湿度', columns: 2 }],
+      [{ type: 'label', key: 'powerEntity', label: '功率', unit: 'attr:unit_of_measurement', require: 'powerEntity' },{ type: 'label', attr: 'current_temperature', label: '当前温度', unit: '°C'}]
     ];
   },
 
@@ -188,7 +185,7 @@ PluginEngine.register({
     }
     g.add(windGroup);
 
-    function draw(cur, tgt, on, action, fan, hum) {
+    function draw(cur, tgt, on, action, fan, pw) {
       g2d.fillStyle = on ? '#0a141d' : '#151a20';
       g2d.fillRect(0, 0, 128, 64);
       /* 目标温度（大字） */
@@ -209,8 +206,8 @@ PluginEngine.register({
       g2d.fillText(actText, 7, 52);
       g2d.textAlign = 'right';
       g2d.fillStyle = on ? '#4a5a68' : '#323c46';
-      /* 右下: 湿度（扩展实体）+ 风速，两者都有时并排 */
-      g2d.fillText([hum != null ? Math.round(hum) + '%' : '', fan || ''].filter(Boolean).join(' '), 122, 52);
+      /* 右下: 功率（扩展实体）+ 风速，两者都有时并排 */
+      g2d.fillText([pw != null ? Math.round(pw) + 'W' : '', fan || ''].filter(Boolean).join(' '), 122, 52);
       tex.needsUpdate = true;
     }
 
@@ -228,10 +225,9 @@ PluginEngine.register({
         action = at.hvac_action || 'off';
         swing = at.swing_mode === 'vertical';
         fan = at.fan_mode || '';
-        /* 扩展实体: 湿度优先用绑定的湿度传感器，未绑定则用主实体的 current_humidity */
-        const hum = ctx.fieldNum('humidityEntity');
-        draw(num(at.current_temperature), num(at.temperature), running, action, fan,
-          hum != null ? hum : num(at.current_humidity));
+        /* 扩展实体: 功率用绑定的功率传感器（计量插座），未绑定则不显示 */
+        const pw = ctx.fieldNum('powerEntity');
+        draw(num(at.current_temperature), num(at.temperature), running, action, fan, pw);
         if (!running) ledMat.emissive.setHex(0x000000);
         else if (actLed[action]) ledMat.emissive.setHex(actLed[action]);
         else ledMat.emissive.setHex(0x33cc66);

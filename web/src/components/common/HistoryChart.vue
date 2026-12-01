@@ -55,7 +55,7 @@ export default {
   computed: {
     isEnum() { return this.mode === 'enum'; },
     b() {
-      return this.isEnum ? enumBounds(this.levels) : seriesBounds(this.points);
+      return this.isEnum ? enumBounds(this.levels, this.points) : seriesBounds(this.points);
     },
     poly() {
       if (!this.points || !this.points.length) return '';
