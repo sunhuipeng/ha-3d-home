@@ -1,7 +1,8 @@
 <template>
   <div class="p-shell" :class="{ 'p-touch-js': jsGesture }" v-if="project">
     <stage-surface :floors="floors" :floor-idx="floorIdx" :floor-busy="floorBusy"
-      :slow="isSlow" :stage-ready="stageReady" @select-floor="selectFloor" />
+      :slow="isSlow" :stage-ready="stageReady" :weather-effect="weatherEffect"
+      @select-floor="selectFloor" />
 
     <panel-header :name="project.name || '家'" :wide="wide" :in-app="inApp"
       :hud-temp="hudTemp" :hud-icon="hudIcon" :hud-subs="hudSubs" :hud-brief="hudBrief"
@@ -40,12 +41,13 @@ import PanelHeader from './components/pages/panel/PanelHeader.vue';
 import SceneStrip from './components/pages/panel/SceneStrip.vue';
 import RoomTabs from './components/pages/panel/RoomTabs.vue';
 import CardPane from './components/pages/panel/CardPane.vue';
-import { getCurrentInstance } from 'vue';
+import { computed, getCurrentInstance } from 'vue';
 import { mapState } from 'pinia';
 import { useHaStore } from './stores/ha';
 import { useUiStore } from './stores/ui';
 import { useCards } from './composables/useCards';
 import { useHud } from './composables/useHud';
+import { previewEffectOf } from './model/weather.js';
 import { useDisplayDerived } from './composables/useDisplayDerived';
 import { useSceneRunner } from './composables/useSceneRunner';
 import { bootStageData, waitForPaint, waitForCardsReady, startStage3D } from './composables/useStageBoot';
@@ -121,7 +123,11 @@ export default {
       revision: () => vm.pluginRevision,
     });
     const sceneRunner = useSceneRunner({ toast: (msg) => vm.toastMsg(msg) });
-    return { cardView: cards.view, runCard: cards.run, ...hud, ...derived, ...sceneRunner };
+    /* 预览用：?weatherFx=rain / ?weatherFx=snow 直接强制特效，忽略真实天气与联动勾选。
+       正常访问不带参数时完全走 useHud 的真实联动（下面的 weatherEffect 覆盖同名键）。 */
+    const previewFx = previewEffectOf(typeof window !== 'undefined' ? window.location.search : '');
+    const weatherEffect = computed(() => previewFx || hud.weatherEffect.value);
+    return { cardView: cards.view, runCard: cards.run, ...hud, ...derived, ...sceneRunner, weatherEffect };
   },
 
   data() {

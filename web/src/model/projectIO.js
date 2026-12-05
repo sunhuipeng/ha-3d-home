@@ -177,7 +177,7 @@ export function serializeProject(p) {
      * 旧版数据门窗 rot 存弧度，fetchProject 读档时按此标记迁移，写档后即带标记 */
     rotUnit: 'deg',
     floors: p.floors.map(floorOut),
-    /* settings = 项目级配置: 背景插件选择/参数/实体绑定 + 全局天气实体 */
+    /* settings = 项目级配置: 背景插件选择/参数/实体绑定 + 全局天气实体 + 天气特效开关 */
     settings: {
       background: S(st.background),
       backgroundOptions: optObj(st.backgroundOptions) || {},
@@ -187,6 +187,8 @@ export function serializeProject(p) {
       weatherEntity: S(st.weatherEntity),
     },
   };
+  /* 联动天气：只在勾选时落盘（默认 false 不写，老存档零改动） */
+  if (st.weatherEffectsEnabled === true) out.settings.weatherEffectsEnabled = true;
   /* 户型长宽（米，各楼层单独尺寸取最大，保存时从墙体现算保证不失真）：
    * studio 开背景插件时按这两个值设置占位盒的长/宽（safeW/safeD）。
    * 逐维取最大（而不是全屋并集）：楼层错位布置时并集会比任何一层都大，占位盒虚胖。 */

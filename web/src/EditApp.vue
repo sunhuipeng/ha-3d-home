@@ -57,6 +57,7 @@
       <floor-settings v-else-if="!selection || selection.kind === 'wall'"
         @set-project-name="setProjectName" @set-floor-height="setFloorHeight" @set-floor-name="setFloorName"
         @add-floor="addFloor" @copy-floor="copyFloor" @del-floor="delFloor" @set-weather="setWeather"
+        @set-weather-effects="setWeatherEffects"
         @set-card="setCard" @add-card="addCard" @remove-card="removeCard"
         @open-disp-cfg="openDispCfg" />
 
@@ -476,6 +477,7 @@ export default {
       this.dirty();
     },
     setWeather(v) { this.project.settings.weatherEntity = String(v || '').trim(); this.dirty(); },
+    setWeatherEffects(v) { this.project.settings.weatherEffectsEnabled = !!v; this.dirty(); },
 
     /* ------- 重置当前楼层 -------
      * 确认弹窗交互在 ResetModal；confirmResetFloor（真正清空 + 压栈）已拆到

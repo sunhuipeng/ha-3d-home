@@ -19,6 +19,8 @@
     <div class="sp-row"><label>天气实体</label>
       <entity-input placeholder="weather.xxx（全局，所有楼层共用）" :model-value="project.settings.weatherEntity || ''" @update:model-value="setWeather($event)"></entity-input>
     </div>
+    <label class="sp-check"><input type="checkbox" :checked="project.settings.weatherEffectsEnabled === true"
+      @change="setWeatherEffects($event.target.checked)"><span>联动天气（雨天雨滴 / 雪天雪花，晴雾不显示）</span></label>
     <div class="sp-tip" style="margin-bottom:4px">数据卡按楼层独立配置，大屏切换楼层时跟随显示</div>
     <div class="sp-row" v-for="(c, i) in dataCardRows" :key="'c' + i"><label>数据卡{{ i + 1 }}</label>
       <entity-input :model-value="c" @update:model-value="setCard(i, $event)"></entity-input>
@@ -64,7 +66,7 @@ export default {
   components: { EntityInput },
   emits: [
     'set-project-name', 'set-floor-name', 'set-floor-height', 'add-floor', 'copy-floor', 'del-floor',
-    'set-weather', 'set-card', 'add-card', 'remove-card', 'open-disp-cfg',
+    'set-weather', 'set-weather-effects', 'set-card', 'add-card', 'remove-card', 'open-disp-cfg',
   ],
   computed: {
     ...mapState(useEditorStore, ['project', 'cur']),
@@ -87,6 +89,7 @@ export default {
     copyFloor() { this.$emit('copy-floor'); },
     delFloor() { this.$emit('del-floor'); },
     setWeather(v) { this.$emit('set-weather', v); },
+    setWeatherEffects(v) { this.$emit('set-weather-effects', v); },
     setCard(i, v) { this.$emit('set-card', i, v); },
     addCard() { this.$emit('add-card'); },
     removeCard(i) { this.$emit('remove-card', i); },

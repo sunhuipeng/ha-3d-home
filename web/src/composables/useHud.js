@@ -2,7 +2,7 @@
  * composables/useHud.js — HUD 派生数据（原 engine/hud.js 的 Vue 化替代）
  *
  * 为什么是 composable 而不是 Pinia getter：
- *   这四个值既依赖 HA 实时实体，又依赖「项目数据」——天气实体在
+ *   这些值既依赖 HA 实时实体，又依赖「项目数据」——天气实体在
  *   project.settings.weatherEntity、数据卡在当前楼层 cur.display.dataCards。
  *   编辑页的 project 在 editor store，大屏页的 project 目前还是组件本地 data，
  *   放 store getter 就得先强行把大屏页也接进同一个 store。composable 让两个页面
@@ -24,6 +24,7 @@
  */
 import { computed } from 'vue';
 import { useHaStore } from '../stores/ha';
+import { weatherEffectOf } from '../model/weather.js';
 
 /* HA weather condition → 中文（未收录的原样显示英文值） */
 export const COND_MAP = {
@@ -85,6 +86,13 @@ export function useHud(settingsGetter, displayGetter) {
     return wxEmoji(a.qweather_icon) || COND_EMOJI[we.state] || '';
   });
 
+  /* 天气特效档位：编辑页勾选「联动天气」才生效；判据与上面的 HUD 图标同源，
+   * 只输出 'rain' / 'snow' / ''，由展示页的独立 DOM 图层消费（不进 3D 引擎）。 */
+  const weatherEffect = computed(() => {
+    const st = (typeof settingsGetter === 'function' ? settingsGetter() : null) || {};
+    return weatherEffectOf(weatherState.value, st.weatherEffectsEnabled === true);
+  });
+
   /* 副行: 天气文案 + 真实体感 + 湿度。
    * 2026-11-16 换和风天气（QWeather）集成：attributes 变多，口径同步升级——
    *   · 天气文案优先 condition_cn（和风自带中文，如「阴」），没有再查 COND_MAP；
@@ -137,5 +145,5 @@ export function useHud(settingsGetter, displayGetter) {
     return out;
   });
 
-  return { hudTemp, hudIcon, hudSubs, hudBrief, hudCards };
+  return { hudTemp, hudIcon, hudSubs, hudBrief, hudCards, weatherEffect };
 }

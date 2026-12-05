@@ -3,6 +3,11 @@
   <div class="p-stage">
     <div id="pstage" class="p-canvas"></div>
 
+    <!-- 天气特效独立图层：盖在 3D 画布上、楼层按钮与切层遮罩之下。
+         DOM 顺序即层级（不写 z-index），pointer-events:none 不抢 3D 手势。
+         宽屏铺满整个舞台（右侧毛玻璃面板层级更高，自然遮住）；窄屏 CSS 限到顶部 3D 带。 -->
+    <weather-overlay :effect="weatherEffect" :slow="slow" />
+
     <!-- 慢设备首屏占位：3D 首帧上屏前的 CSS 动画。放在 #pstage 外（兄弟节点），
          既不被 View3D.init 追加的 canvas 盖住，也不被无 WebGL 时的 innerHTML 清掉。
          快设备（slow=false）不挂载，保持秒开的干净画面。 -->
@@ -25,18 +30,20 @@
 
 <script>
 import FloorSwitch from './FloorSwitch.vue';
+import WeatherOverlay from './WeatherOverlay.vue';
 
 /* 无状态：画布容器、楼层按钮与加载遮罩只按 props 渲染；楼层切换事件透传给父页。
    #pstage 是 View3D.init(stageId) 用的挂载点，id 不能改。 */
 export default {
   name: 'StageSurface',
-  components: { FloorSwitch },
+  components: { FloorSwitch, WeatherOverlay },
   props: {
     floors: { type: Array, default: () => [] },
     floorIdx: { type: Number, default: 0 },
     floorBusy: { type: Boolean, default: false },
-    slow: { type: Boolean, default: false },       // 慢设备（App 壳 / 触屏）才挂占位动画
+    slow: { type: Boolean, default: false },       // 慢设备（App 壳 / 触屏）才挂占位动画 + 雨滴降密度
     stageReady: { type: Boolean, default: false },  // 3D 首帧上屏后撤掉占位
+    weatherEffect: { type: String, default: '' },   // 'rain' / 'snow' / ''，来自 useHud
   },
   emits: ['select-floor'],
 };

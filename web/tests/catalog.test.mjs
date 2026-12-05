@@ -183,6 +183,15 @@ test('serializeProject：房间 pts 取整两位、<3 点残片丢弃；settings
   }, 'settings 旧键 junk 不写回');
 });
 
+test('serializeProject：联动天气开关只在勾选时落盘（默认不写，老存档零改动）', () => {
+  const off = serializeProject(projectFixture());
+  assert.equal(off.settings.weatherEffectsEnabled, undefined, '未勾选不写字段');
+  const p = projectFixture();
+  p.settings.weatherEffectsEnabled = true;
+  const on = serializeProject(p);
+  assert.equal(on.settings.weatherEffectsEnabled, true, '勾选后写 true');
+});
+
 test('serializeProject：bgImage.src 去掉 ?t= 防缓存时间戳', () => {
   const out = serializeProject(projectFixture());
   assert.equal(out.bgImage.src, '/custom/bg.png');
