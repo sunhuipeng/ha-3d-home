@@ -112,7 +112,7 @@ PluginEngine.register({
 
   /* 卡片声明：single，option 把枚举状态映射成中文 */
   cards() {
-    return [{ type: 'label', label: '状态', columns: 2,
+    return [{ type: 'label', label: '状态', columns: 4,
       option: [{ value: 'recording', label: '录制中' }, { value: 'streaming', label: '推流中' },
                { value: 'idle', label: '待机' }, { value: 'off', label: '已关闭' }, { value: 'unavailable', label: '离线' }] }];
   },

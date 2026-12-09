@@ -41,6 +41,7 @@ export const Editor = {
   measureFrom: null,
   mouse: { x: 0, y: 0, wx: 0, wy: 0, down: false },
   panning: false,
+  rightPan: false,         // 右键按下进平移；抬起时没真拖动过 → 退回「结束当前这一笔」
   drag: null,              // 拖动选中元素 {kind,id,dx,dy}
   onChange: null,
   onViewChange: null,      // 平移/缩放结束 → App 压一条视图快照（见 recode.js pushView）
@@ -69,11 +70,13 @@ export const Editor = {
     bind(canvas, 'mousemove', (e) => this.onMove(e));
     bind(window, 'mouseup', (e) => this.onUp(e));
     bind(canvas, 'wheel', (e) => this.onWheel(e), { passive: false });
-    /* 双击 / 右键 = 结束当前这一笔：墙断段、房间落定成多边形，**都不退出工具**，
+    /* 双击 = 结束当前这一笔：墙断段、房间落定成多边形，**都不退出工具**，
      * 所以可以接着画下一段墙 / 下一间房。真正退出工具是 Esc（见 App.bindKeys）。
-     * commitRoom() 在没在画房间时直接返回，其余工具下这两行等于原来的「清 wallStart」。 */
+     * 右键：拖动 = 平移视图（onDown/onMove），单击 = 结束这一笔（onUp 里按 panMoved 判定）；
+     * contextmenu 只挡系统菜单，结束动作不能在这里做 —— 它在 mousedown 后就触发，
+     * 那时还不知道用户会不会拖，一按右键就把正在画的墙 / 房间断掉了。 */
     bind(canvas, 'dblclick', () => { this.wallStart = null; this.commitRoom(); this.endMeasureChain(); this.render(); });
-    bind(canvas, 'contextmenu', (e) => { e.preventDefault(); this.wallStart = null; this.commitRoom(); this.endMeasureChain(); this.render(); });
+    bind(canvas, 'contextmenu', (e) => e.preventDefault());
     bind(canvas, 'mouseleave', () => { this.hoverVert = -1; this.render(); });
   },
 
@@ -195,10 +198,11 @@ export const Editor = {
     const [wx, wy] = this.toWorld(sx, sy);
     this.mouse.down = true;
 
-    if (e.button === 1 || this.tool === 'pan' || spaceHeld) {
-      this.panning = true; this.panFrom = [sx, sy]; this.panMoved = false; return;
+    if (e.button === 1 || e.button === 2 || this.tool === 'pan' || spaceHeld) {
+      this.panning = true; this.panFrom = [sx, sy]; this.panMoved = false;
+      this.rightPan = e.button === 2;   // 右键抬起时若没真拖动，退回「结束这一笔」
+      return;
     }
-    if (e.button === 2) return;
     /* 刻度尺区域不穿透: 避免点到「被尺子盖住、看不见」的元素 */
     if (sx < this.RULER || sy < this.RULER) return;
 
@@ -377,7 +381,9 @@ export const Editor = {
 
     if (this.panning && this.mouse.down) {
       this.ox += sx - this.panFrom[0]; this.oy += sy - this.panFrom[1];
-      this.panFrom = [sx, sy]; this.panMoved = true; this.render(); return;
+      this.panFrom = [sx, sy]; this.panMoved = true;
+      if (this.canvas) this.canvas.style.cursor = 'grabbing';   // 平移中给抓取反馈（右键/中键/pan 工具/空格统一）
+      this.render(); return;
     }
     if (this.drag && this.mouse.down) {
       const it = this.drag.item;
@@ -467,6 +473,10 @@ export const Editor = {
 
   onUp(e) {
     const panned = this.panning && this.panMoved;   // 真拖动过才算一次视图改动（点一下没动不记）
+    /* 右键单击（按下到抬起没真拖动）= 结束当前这一笔（原 contextmenu 的语义）；
+     * 右键拖动过则是平移，不结束绘制。中键 / pan 工具 / 空格平移不触发这个分支。 */
+    const rightClick = this.rightPan && !panned && e.button === 2;
+    this.rightPan = false;
     const dragged = this.drag;                      // 清空之前留一份，用来重算房间归属
     const vdrag = this.dragVert;                    // 同上：房间顶点拖拽需要收尾校验
     const edrag = this.dragEnd;                     // 同上：拖墙端点会让挂墙门窗跟着挪位
@@ -474,6 +484,7 @@ export const Editor = {
     this.dragVert = null;
     if (this.canvas && this.canvas.style.cursor) this.canvas.style.cursor = '';
     if (panned) this.viewChanged();
+    if (rightClick) { this.wallStart = null; this.commitRoom(); this.endMeasureChain(); this.render(); }
     /* 顶点拖拽收尾: 允许拖出任意形状（包括凹多边形），但把「拖成一坨 / 三点共线」
      * 这种把面积拖没了的结果退回去 —— 房间没面积后，标签与 3D 地面都是坏的。
      * 拖动过程已经逐帧 changed()（同 label 合并成一条），这里只需回退 + 再压一条撤销。 */

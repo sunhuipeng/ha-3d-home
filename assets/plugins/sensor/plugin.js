@@ -116,7 +116,7 @@ PluginEngine.register({
 
   /* 卡片声明：single —— 无 attr 读 state，单位由实体 unit_of_measurement 自动补 */
   cards() {
-    return [{ type: 'label', label: '读数', columns: 2 }];
+    return [{ type: 'label', label: '读数', columns: 4 }];
   },
 
   async model3d(ctx) {

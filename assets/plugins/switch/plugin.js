@@ -84,15 +84,15 @@ PluginEngine.register({
       [{
         type: 'range', key: 'countdownEntity', label: '倒计时', unit: '分钟',
         min: 'attr:min', max: 'attr:max', step: 'attr:step',
-        action: 'set_value', param: 'value', columns: 4, require: 'countdownEntity',
+        action: 'set_value', param: 'value', columns: 8, require: 'countdownEntity',
       }],
       [
-        { type: 'label', key: 'powerEntity', label: '功率', unit: 'attr:unit_of_measurement', columns: 2, require: 'powerEntity' },
-        { type: 'label', key: 'energyEntity', label: '电量', unit: 'attr:unit_of_measurement', columns: 2, require: 'energyEntity' },
+        { type: 'label', key: 'powerEntity', label: '功率', unit: 'attr:unit_of_measurement', columns: 4, require: 'powerEntity' },
+        { type: 'label', key: 'energyEntity', label: '电量', unit: 'attr:unit_of_measurement', columns: 4, require: 'energyEntity' },
       ],
       [
-        { type: 'label', key: 'voltageEntity', label: '电压', unit: 'attr:unit_of_measurement', columns: 2, require: 'voltageEntity' },
-        { type: 'label', key: 'currentEntity', label: '电流', unit: 'attr:unit_of_measurement', columns: 2, require: 'currentEntity' },
+        { type: 'label', key: 'voltageEntity', label: '电压', unit: 'attr:unit_of_measurement', columns: 4, require: 'voltageEntity' },
+        { type: 'label', key: 'currentEntity', label: '电流', unit: 'attr:unit_of_measurement', columns: 4, require: 'currentEntity' },
       ],
     ];
   },

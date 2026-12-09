@@ -111,7 +111,7 @@ PluginEngine.register({
   /* 卡片声明：二维数组，每个子数组一行；schema 见 web/src/engine/cards.js 头部 */
   cards() {
     return [
-      [{ type: 'range', attr: 'target_temperature', action: 'set_temperature', param: 'temperature', label: '设定温度', min: 30, max: 75, step: 1, unit: '°C', columns: 4, require: 'temperature' }],
+      [{ type: 'range', attr: 'target_temperature', action: 'set_temperature', param: 'temperature', label: '设定温度', min: 30, max: 75, step: 1, unit: '°C', columns: 8, require: 'temperature' }],
       [{ type: 'label', attr: 'heating_power', label: '功率', unit: 'W' },
        { type: 'label', attr: 'current_temperature', label: '当前温度' }],
     ];

@@ -97,10 +97,10 @@ PluginEngine.register({
   /* 卡片声明：二维数组，每个子数组一行；schema 见 web/src/engine/cards.js 头部 */
   cards() {
     return [
-      [{ type: 'bool', attr: 'oscillating', action: 'oscillate', param: 'oscillating', label: '摆头', columns: 2, require: 'oscillating' }],
-      [{ type: 'range', attr: 'percentage', action: 'set_percentage', param: 'percentage', label: '风速', min: 0, max: 100, step: 1, unit: '%', columns: 4, require: 'percentage' }],
-      [{ type: 'label', key: 'tempEntity', label: '室温', columns: 2 },
-       { type: 'label', key: 'humidityEntity', label: '湿度', columns: 2 }],
+      [{ type: 'bool', attr: 'oscillating', action: 'oscillate', param: 'oscillating', label: '摆头', columns: 4, require: 'oscillating' }],
+      [{ type: 'range', attr: 'percentage', action: 'set_percentage', param: 'percentage', label: '风速', min: 0, max: 100, step: 1, unit: '%', columns: 8, require: 'percentage' }],
+      [{ type: 'label', key: 'tempEntity', label: '室温', columns: 4 },
+       { type: 'label', key: 'humidityEntity', label: '湿度', columns: 4 }],
     ];
   },
 

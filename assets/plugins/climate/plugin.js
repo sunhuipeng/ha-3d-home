@@ -122,7 +122,7 @@ PluginEngine.register({
          option: [{ value: 'auto', label: '自动' }, { value: 'cool', label: '制冷' }, { value: 'heat', label: '制热' },
                   { value: 'dry', label: '除湿' }, { value: 'fan_only', label: '送风' }, { value: 'off', label: '关闭' }] }],
                   
-      [{ type: 'range', lock: true, attr: 'temperature', action: 'set_temperature', param: 'temperature', label: '设定温度', min: 16, max: 30, step: 0.5, unit: '°C', columns: 4, require: 'temperature' }],
+      [{ type: 'range', lock: true, attr: 'temperature', action: 'set_temperature', param: 'temperature', label: '设定温度', min: 16, max: 30, step: 0.5, unit: '°C', columns: 8, require: 'temperature' }],
       [{ type: 'label', key: 'powerEntity', label: '功率', unit: 'attr:unit_of_measurement', require: 'powerEntity' },{ type: 'label', attr: 'current_temperature', label: '当前温度', unit: '°C'}]
     ];
   },

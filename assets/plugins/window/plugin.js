@@ -222,10 +222,10 @@ PluginEngine.register({
   /* 卡片声明：二维数组，每个子数组一行；扩展实体未绑定时引擎自动丢掉该控件 */
   cards() {
     return [
-      [{ type: 'label', label: '状态', columns: 2,
+      [{ type: 'label', label: '状态', columns: 4,
         option: [{ value: 'on', label: '已开' }, { value: 'off', label: '已关' },
           { value: 'open', label: '已开' }, { value: 'closed', label: '已关' }] },
-       { type: 'label', key: 'posEntityId', label: '开度', unit: '%', columns: 2 }],
+       { type: 'label', key: 'posEntityId', label: '开度', unit: '%', columns: 4 }],
     ];
   },
 

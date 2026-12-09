@@ -664,7 +664,7 @@ PluginEngine.register({
    * 门磁状态体现在门扇动画与 2D 底色上。以后若绑了智能门 cover，这张卡会显示
    * 主实体状态（on/off 与 open/closed 都映射成中文）。 */
   cards() {
-    return [{ type: 'label', label: '状态', columns: 2,
+    return [{ type: 'label', label: '状态', columns: 4,
       option: [{ value: 'on', label: '已开' }, { value: 'off', label: '已关' },
         { value: 'open', label: '已开' }, { value: 'closed', label: '已关' }] }];
   },

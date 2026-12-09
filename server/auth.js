@@ -293,7 +293,8 @@ function isPublicApi(p, method) {
   return PUBLIC_API.some((e) => e.path === p && (!e.methods || e.methods.includes(method)));
 }
 function guard(req, res, next) {
-  if (!enabled) return next();
+  /* 不再判 enabled：未配置账号密码时 index.js 根本不挂这个中间件（挂载阶段决定），
+   * 每个请求少一次分支判断。 */
   if (req.method === 'OPTIONS') return next();  // CORS 预检交给下游（仍返回 405）
   /* 门禁判断必须用解码归一后的路径：new URL().pathname 不解码 %xx，
    * /%63ustom/... 会绕过 /custom/ 前缀判断（与静态层共用 normPathname）。
@@ -325,16 +326,24 @@ function guard(req, res, next) {
 }
 
 /* ---------------- 路由 ---------------- */
+/* 未启用鉴权时只注册这一个探测接口：login.js 读到 enabled:false 立即回首页，
+ * 不会再去调 login / qr 等接口。其余 auth 路由一律不挂载（见 routes）。 */
+function readonlyRoutes() {
+  const r = express.Router({ caseSensitive: true, strict: true });
+  r.get('/auth/me', (req, res) => json(res, 200, { enabled: false, authenticated: true }));
+  return r;
+}
+
+/* 完整鉴权路由：只在 enabled 时由 index.js 挂载，handler 内不再判 enabled。 */
 function routes() {
   const r = express.Router({ caseSensitive: true, strict: true });
 
   r.get('/auth/me', (req, res) => json(res, 200, {
-    enabled,
-    authenticated: !enabled || sessionCheck(req, res),
+    enabled: true,
+    authenticated: sessionCheck(req, res),
   }));
 
   r.post('/auth/login', wrap(async (req, res) => {
-    if (!enabled) return json(res, 200, { ok: true, disabled: true });
     const ip = ipOf(req);
     const wait = lockedFor(ip);
     if (wait) return json(res, 429, { error: '尝试过多，请 ' + wait + ' 秒后再试' });
@@ -362,7 +371,6 @@ function routes() {
      payload 里的地址是【待登录方】的 origin，仅便于扫码器打开；App 授权时不用它，
      App 用自己的地址 + token 调 qr-approve（跨网络时两端 origin 天然不同）。 */
   r.get('/auth/qr', (req, res) => {
-    if (!enabled) return json(res, 200, { enabled: false });
     const code = crypto.randomBytes(12).toString('hex');
     qrs.set(code, { exp: Date.now() + QR_TTL_MS, state: 'pending' });
     const payload = reqOrigin(req) + '/login.html?code=' + code;
@@ -428,7 +436,6 @@ function routes() {
      ⚠ 不写 cookie：批准动作不能让 App 自己登录，登录态要落在待登录方（qr-login）。
      跨网络要点：请求从 App 自己的地址发出，只靠 code 命中服务端内存里的同一条记录。 */
   r.post('/auth/qr-approve', wrap(async (req, res) => {
-    if (!enabled) return json(res, 200, { ok: true, disabled: true });
     if (!sessionCheck(req, res)) return json(res, 401, { error: '授权方未登录', needLogin: true });
     const body = (await readBody(req)) || {};
     const code = String(body.code == null ? '' : body.code).trim();
@@ -483,4 +490,4 @@ loadSessions();
  * 页面自身的 HTTP 请求随后会把 cookie 续掉；WS 断线重连时也会重新走这里。 */
 function check(req) { return enabled ? sessionCheck(req, null) : true; }
 
-module.exports = { guard, routes, check };
+module.exports = { enabled, guard, routes, readonlyRoutes, check };

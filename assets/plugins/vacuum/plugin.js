@@ -97,8 +97,8 @@ PluginEngine.register({
   /* 卡片声明：二维数组，每个子数组一行；schema 见 web/src/engine/cards.js 头部 */
   cards() {
     return [
-      [{ type: 'label', attr: 'battery_level', label: '电量', unit: '%', columns: 2 },
-       { type: 'label', label: '状态', columns: 2,
+      [{ type: 'label', attr: 'battery_level', label: '电量', unit: '%', columns: 4 },
+       { type: 'label', label: '状态', columns: 4,
          option: [{ value: 'cleaning', label: '清扫中' }, { value: 'returning', label: '回充中' },
                   { value: 'docked', label: '已回充' }, { value: 'paused', label: '已暂停' },
                   { value: 'idle', label: '空闲' }, { value: 'error', label: '故障' }] }],

@@ -42,10 +42,11 @@ function createApp() {
   app.enable('case sensitive routing');
   app.enable('strict routing');
 
-  /* 登录门禁（可选）：未配置 HA3D_AUTH_USER/PASS 时全放行，行为与过去完全一致。
+  /* 登录门禁（可选）：只在配置了 HA3D_AUTH_USER/PASS 时挂进 Express 栈。
+   * 未启用时连中间件都不注册 —— 每个请求少一次 enabled 判断，行为与过去完全一致。
    * 必须挂在 HEAD/OPTIONS 分流与 API 路由之前：未登录访问页面 → 302 登录页，
    * 未登录访问 /api/* → 401；登录页自身与 /api/auth/* 在白名单里。 */
-  app.use(auth.guard);
+  if (auth.enabled) app.use(auth.guard);
 
   /* HEAD / OPTIONS 保真：Express Router 会把 HEAD 自动落到 GET、给 OPTIONS 生成 Allow，
    * 而旧站只认显式写了 method 的分支 —— 除 /api/health（任意方法都回）之外，
@@ -62,7 +63,10 @@ function createApp() {
   app.use('/api/ha-media', haProxy.mediaRoutes());
 
   const api = express.Router({ caseSensitive: true, strict: true });
-  api.use(auth.routes());
+  /* 鉴权路由同样在挂载阶段分流：启用时挂全套登录 / QR 接口；未启用时只挂一个
+   * /auth/me 探测（login.js 靠 enabled:false 立即回首页），其余 auth 接口不注册，
+   * handler 里也就不必每个请求再判一遍 enabled。 */
+  api.use(auth.enabled ? auth.routes() : auth.readonlyRoutes());
   api.use(systemRoutes());
   api.use(configRoutes());
   api.use(assetRoutes());

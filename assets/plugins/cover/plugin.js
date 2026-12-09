@@ -115,11 +115,11 @@ PluginEngine.register({
      schema 见 web/src/engine/cards.js 头部 */
   cards() {
     return [
-      [{ type: 'range', attr: 'current_position', action: 'set_cover_position', param: 'position', label: '开合度', min: 0, max: 100, step: 1, unit: '%', columns: 4, require: 'current_position' }],
-      [{ type: 'button', action: 'open_cover', label: '打开', columns: 1 },
-       { type: 'button', action: 'stop_cover', label: '停止', columns: 1 },
-       { type: 'button', action: 'close_cover', label: '关闭', columns: 1 },
-       { type: 'label', key: 'luxEntity', label: '照度', columns: 1 }],
+      [{ type: 'range', attr: 'current_position', action: 'set_cover_position', param: 'position', label: '开合度', min: 0, max: 100, step: 1, unit: '%', columns: 8, require: 'current_position' }],
+      [{ type: 'button', action: 'open_cover', label: '打开', columns: 2 },
+       { type: 'button', action: 'stop_cover', label: '停止', columns: 2 },
+       { type: 'button', action: 'close_cover', label: '关闭', columns: 2 },
+       { type: 'label', key: 'luxEntity', label: '照度', columns: 2 }],
     ];
   },
 
