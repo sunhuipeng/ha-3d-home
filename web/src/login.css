@@ -17,7 +17,10 @@ html[data-theme="dark"]{
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="dark"]){ color-scheme: only light; }
 }
-*{box-sizing:border-box}
+*{box-sizing:border-box;
+  /* 与 style.css 同策略：登录页也不允许拖选文本 / 长按弹系统菜单（卡片文案、协议提示
+     被拖蓝很割裂）。下面的 input 规则里单独恢复可选中，别在 body 上写。 */
+  -webkit-user-select:none;-moz-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{height:100%;margin:0}
 body{
   background:var(--bg); color:var(--ink);
@@ -35,6 +38,8 @@ label{display:block; font-size:13px; color:var(--sub); margin:14px 0 6px}
 input{
   width:100%; padding:11px 13px; border:1px solid var(--line); border-radius:9px;
   background:transparent; color:var(--ink); font-size:15px; outline:none;
+  /* 全局 * 已禁选中，输入框这里恢复：账号密码要能点进去、能选中一段改值 */
+  -webkit-user-select:text;user-select:text;-webkit-touch-callout:default;
 }
 input:focus{border-color:var(--brand)}
 button{

@@ -4,9 +4,10 @@
     <div class="ph-id" id="tv-zone-home">
       <!-- 左上角房子图标：空壳 App 的 WebView 里点它唤起「服务器地址设置」
            （原生桥 AppShell 只在 App 内注入）；普通浏览器里无桥，纯装饰、点了没反应。
-           宽屏原先的视图开关随 PC 展示板下线一并删除。 -->
-      <button class="ph-ico" :class="{ act: inApp }" :title="inApp ? '服务器地址设置' : ''"
-        v-tap="openSettings">🏠</button>
+           手机端（窄屏 + App 内）长按 500ms 切换 2D/3D 展示模式，解决低端机 3D 卡顿。 -->
+      <button class="ph-ico" :class="{ act: inApp }"
+        :title="canSwitchMode ? '点击：服务器设置 · 长按：切换 2D/3D' : (inApp ? '服务器地址设置' : '')"
+        v-tap="houseTap">🏠</button>
       <div class="ph-txt">
         <div class="ph-line">
           <b class="ph-name">{{ name }}<a class="ph-edit" v-if="wide && !inApp" href="/edit.html" title="打开编辑器修改户型">编辑 ↗</a></b>
@@ -29,8 +30,11 @@
     <div class="ph-tools" id="tv-zone-tools">
       <!-- 图标用 MDI 字体（@mdi/font）：⟳ / 🏷 / ⛶ 这类 Unicode 字符在空壳
            WebView 的默认字体里缺字形会显示成空白（手机浏览器字体全才正常） -->
-      <button :class="{ on: autoRotate }" title="自动旋转" v-tap="toggleRotate"><i class="mdi mdi-refresh"></i></button>
-      <button class="ph-labels" :class="{ on: showLabels }" title="设备标签" v-tap="toggleLabels"><i class="mdi mdi-tag-text-outline"></i></button>
+      <!-- 2D 模式下自动旋转 / 标签开关都无意义（没有 3D 相机、不画设备标签），
+           隐藏避免点了没反应。用 stageMode prop；不要误用 setup 返回的 mode
+           （那是历史曲线的 mode，同名会覆盖 prop）。 -->
+      <button v-if="stageMode !== '2d'" :class="{ on: autoRotate }" title="自动旋转" v-tap="toggleRotate"><i class="mdi mdi-refresh"></i></button>
+      <button v-if="stageMode !== '2d'" class="ph-labels" :class="{ on: showLabels }" title="设备标签" v-tap="toggleLabels"><i class="mdi mdi-tag-text-outline"></i></button>
       <!-- 夜间模式：自读 lighting.js 单例并订阅广播，无需本组件透传 props / emits -->
       <night-toggle />
       <button title="全屏" v-if="!inApp" v-tap="fullscreen"><i class="mdi mdi-fullscreen"></i></button>
@@ -80,18 +84,18 @@ export default {
     const cancelLeave = () => { if (leaveTimer) { clearTimeout(leaveTimer); leaveTimer = null; } };
 
     function onEnter(eid) {
-      if (!canHover()) return;              // 触摸设备不响应 hover（交给 click）
       cancelLeave();
-      hist.show(eid);
+      hist.show(eid);                      // 鼠标经过即显示历史曲线（不再拦 canHover）
     }
     function onHistEnter() { cancelLeave(); }  // 鼠标从卡片移到悬浮卡上：别关
     function onLeave() {
-      if (!canHover()) return;
       cancelLeave();
       leaveTimer = setTimeout(() => hist.clear(), 180);  // 小延迟：允许移到悬浮卡上
     }
     function onCardClick(eid) {
-      if (canHover()) return;               // PC 上点击不干预 hover 流程
+      /* 触屏兜底：无 hover 能力的设备仍可点卡片切换曲线；
+         有鼠标时点击不干预 hover 流程（经过即显示/离开即消失）。 */
+      if (canHover()) return;
       if (hist.activeEid.value === eid) hist.clear();
       else hist.show(eid);
     }
@@ -105,6 +109,11 @@ export default {
     name: { type: String, default: '家' },
     wide: { type: Boolean, default: false },
     inApp: { type: Boolean, default: false },
+    /* 手机端长按房子图标切换 2D/3D（窄屏 + App 内）；URL ?show= 调试时也算 */
+    canSwitchMode: { type: Boolean, default: false },
+    /* 展示模式 2d/3d：控制顶栏视图开关显隐。不能叫 mode——setup 里
+       HistoryChart 已占用同名返回，会覆盖 prop。 */
+    stageMode: { type: String, default: '3d' },
     hudTemp: { type: String, default: '--°' },
     hudIcon: { type: String, default: '' },
     hudSubs: { type: Array, default: () => [] },
@@ -117,9 +126,18 @@ export default {
     autoRotate: { type: Boolean, default: false },
     showLabels: { type: Boolean, default: true },
   },
-  emits: ['open-settings', 'toggle-rotate', 'toggle-labels', 'fullscreen'],
+  emits: ['open-settings', 'toggle-rotate', 'toggle-labels', 'fullscreen', 'toggle-mode'],
+  computed: {
+    /* 可切换时传 { tap, long } 对象，否则只有短按（v-tap 对函数 binding 行为不变） */
+    houseTap() {
+      return this.canSwitchMode
+        ? { tap: this.openSettings, long: this.toggleMode }
+        : this.openSettings;
+    },
+  },
   methods: {
     openSettings() { this.$emit('open-settings'); },
+    toggleMode() { this.$emit('toggle-mode'); },
     toggleRotate() { this.$emit('toggle-rotate'); },
     toggleLabels() { this.$emit('toggle-labels'); },
     fullscreen() { this.$emit('fullscreen'); },

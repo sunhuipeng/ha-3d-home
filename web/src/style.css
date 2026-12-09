@@ -154,7 +154,28 @@ body { transition: background-color .25s, color .25s; }
 * { margin: 0; padding: 0; box-sizing: border-box;
     /* Android WebView 点击元素时的系统蓝色高亮闪现（刷新按钮 / 3D 画布上点设备都有）：
        这是 -webkit-tap-highlight-color，不是页面样式，这里全局关掉。 */
-    -webkit-tap-highlight-color: transparent; }
+    -webkit-tap-highlight-color: transparent;
+    /* —— 全局禁止文本选中（2026-12-09）——
+     * 本页满地是拖拽手势（拖房间、上拖压缩舞台、横滚场景条），文本默认可选中会被
+     * 手势顺带拖蓝；手机长按还会弹「拷贝 / 查询」气泡。桌面与手机要求一致：整页不
+     * 允许选中。老 WebView 不认这几行的，由 services/noSelect.js 的 selectstart /
+     * contextmenu 兜底。 */
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    user-select: none;
+    /* iOS Safari / WKWebView 长按链接与图片弹的「拷贝 / 分享」气泡只有这条私有属性
+     * 管得到（普通文本归上面的 user-select）。 */
+    -webkit-touch-callout: none; }
+/* 选中白名单（紧跟全局禁用，别删）：输入类控件必须恢复 text —— 否则 iOS 上点不进
+ * 输入框、桌面也改不了值；.selectable 给需要一键全选的展示文本（如导入弹窗的安装
+ * 密钥）留口子。标签/类选择器优先级高于上面的 *，直接覆盖，不用 !important。 */
+input, textarea, select,
+[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"],
+.selectable {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default; }
 /* TV/遥控焦点环（engine/tvFocus.js 动态加在 .tv-clickable 上）：
    只有 App 壳内或 ?tv=1 才会出现；描边用强调蓝，夜间随 --blue 自动适配。
    ⚠ 环画在元素内侧（offset 负值）：场景条/房间条等横滚容器 padding 小甚至为 0，

@@ -27,9 +27,10 @@ import { useHaStore } from '../stores/ha';
 import { haIconOf } from '../services/haIcon';
 import { sceneIcon } from '../model/sceneIcon';
 import {
-  allDevicesOf, scopeDevicesOf, countOn, roomTabsOf, displayItemsOf,
+  allDevicesOf, scopeDevicesOf, countOn, roomTabsOf, roomLightOnOf, displayItemsOf,
   statusTextOf, netClassOf, cardKeyOf, isAllOf, activeIdOf,
 } from '../model/displayDerived.js';
+import { devKindOf } from '../model/catalog.js';
 
 export function useDisplayDerived(opts = {}) {
   const haStore = opts.haStore || useHaStore();
@@ -107,6 +108,13 @@ export function useDisplayDerived(opts = {}) {
     return shownOrder.value.map((id) => byId.get(id)).filter(Boolean);
   });
 
+  /* 2D 地面高亮：只算开着的灯（插件归属类型 light），与 3D 房间受光同口径。
+     与房间 tab 的 badge 刻意分开 —— 角标统计房间内所有开着的对象。 */
+  const roomLightOn = computed(() => {
+    deps();
+    return roomLightOnOf(floor(), isOn, (d) => devKindOf(d) === 'light');
+  });
+
   const displayItems = computed(() => {
     deps();
     return displayItemsOf(floor(), ha(), { iconOfState: haIconOf, iconOfName: sceneIcon });
@@ -123,7 +131,7 @@ export function useDisplayDerived(opts = {}) {
   return {
     onCount, deviceTotal,
     scopeDevices, scopeTotal, scopeOn,
-    roomTabs, activeId, isAll,
+    roomTabs, roomLightOn, activeId, isAll,
     displayItems, statusText, netClass, cardKey,
   };
 }

@@ -52,6 +52,19 @@ export function countOn(devices, isOn) {
   return (devices || []).filter((d) => !!isOn(d)).length;
 }
 
+/* 2D 房间地面高亮：只统计「开着的灯」，与 3D lighting.js 的 computeRooms 同口径。
+   isLight 由调用方按插件归属类型注入（插件 type='light' 优先，缺省按实体域），
+   不能复用 roomTabsOf 的 badge —— 那个角标统计房间内所有开着的对象。 */
+export function roomLightOnOf(fl, isOn, isLight) {
+  const out = {};
+  ((fl && fl.rooms) || []).forEach((r) => {
+    out[r.id] = ((fl && fl.devices) || []).filter(
+      (d) => d.roomId === r.id && !!isOn(d) && !!isLight(d),
+    ).length;
+  });
+  return out;
+}
+
 /* 全屋 / 房间分段控件：房间名 + 「该房间开着几个」角标。
    无状态组件不收函数 prop，所以角标在父层一次性派生好。
 

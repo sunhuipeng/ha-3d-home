@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  allDevicesOf, scopeDevicesOf, countOn, roomTabsOf, displayItemsOf,
+  allDevicesOf, scopeDevicesOf, countOn, roomTabsOf, roomLightOnOf, displayItemsOf,
   statusTextOf, netClassOf, cardKeyOf, isAllOf, activeIdOf,
 } from '../src/model/displayDerived.js';
 import {
@@ -133,6 +133,22 @@ test('countOn / roomTabsOf：插件 isOn 口径与角标', () => {
     { id: 'r2', name: '厨房', badge: 1 },
   ]);
   assert.deepEqual(roomTabsOf(null, isOn), []);
+});
+
+test('roomLightOnOf：地面高亮只数开着的灯，不数插座/窗帘', () => {
+  const fl = {
+    rooms: [{ id: 'r1' }, { id: 'r2' }, { id: 'r3' }],
+    devices: [
+      { id: 'l1', roomId: 'r1', on: true, kind: 'light' },
+      { id: 'l2', roomId: 'r1', on: false, kind: 'light' },
+      { id: 's1', roomId: 'r1', on: true, kind: 'switch' },
+      { id: 'c1', roomId: 'r2', on: true, kind: 'cover' },
+      { id: 'l3', roomId: 'r3', on: true, kind: 'light' },
+    ],
+  };
+  assert.deepEqual(roomLightOnOf(fl, isOn, (d) => d.kind === 'light'),
+    { r1: 1, r2: 0, r3: 1 });
+  assert.deepEqual(roomLightOnOf(null, isOn, () => true), {});
 });
 
 test('roomTabsOf：有开按 badge 降序、同数保编辑页顺序；全 0 保默认顺序', () => {

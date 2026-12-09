@@ -2,7 +2,10 @@
   <div class="p-shell" :class="{ 'p-touch-js': jsGesture }" v-if="project">
     <stage-surface :floors="floors" :floor-idx="floorIdx" :floor-busy="floorBusy"
       :slow="isSlow" :stage-ready="stageReady" :weather-effect="weatherEffect"
-      @select-floor="selectFloor" />
+      :mode="stageMode" :plan-mounted="planMounted" :floor="cur" :dark="dark"
+      :plan-offset-x="planOffsetX" :wide="wide" :in-app="inApp" :focus-id="activeId"
+      :room-on-count="roomOnCount" :revision="haVersion"
+      @select-floor="selectFloor" @tap-device="onTapDevice2d" />
 
     <panel-header :name="project.name || '家'" :wide="wide" :in-app="inApp"
       :hud-temp="hudTemp" :hud-icon="hudIcon" :hud-subs="hudSubs" :hud-brief="hudBrief"
@@ -10,8 +13,9 @@
       :net-class="netClass" :status-text="statusText"
       :on-count="onCount" :device-total="deviceTotal"
       :auto-rotate="autoRotate" :show-labels="showLabels"
+      :can-switch-mode="switchable" :stage-mode="stageMode"
       @open-settings="openAppSettings" @toggle-rotate="toggleRotate"
-      @toggle-labels="toggleLabels" @fullscreen="fullscreen" />
+      @toggle-labels="toggleLabels" @fullscreen="fullscreen" @toggle-mode="toggleStageMode" />
 
     <scene-strip v-if="displayItems.length" :items="displayItems" :scene-busy="sceneBusy"
       :scene-done="sceneDone" @run="runScene" />
@@ -52,7 +56,13 @@ import { useDisplayDerived } from './composables/useDisplayDerived';
 import { useSceneRunner } from './composables/useSceneRunner';
 import { bootStageData, waitForPaint, waitForCardsReady, startStage3D } from './composables/useStageBoot';
 import { selOfPick } from './model/pick';
-import { PREF_KEYS, prefBool, prefSetBool, prefInt, prefSetInt } from './services/prefs';
+import { devKindOf } from './model/catalog.js';
+import { isNight, initLighting, LIGHTING_EVENT } from './engine/lighting.js';
+import { RIGHT_PANEL_W } from './model/stageLayout.js';
+import {
+  MODE_2D, MODE_3D, modeFromSearch, initialStageMode, canSwitchMode, nextMode,
+} from './model/stageMode.js';
+import { PREF_KEYS, prefBool, prefSetBool, prefInt, prefSetInt, prefGet, prefSet } from './services/prefs';
 
 /* 版面 / 取景 / 手势的全部常量集中在 model/stageLayout.js（JS 侧唯一出处）。
  * CSS 里的 1024 / 340 / .38 无法引用 JS，改动时须两边同步。 */
@@ -127,7 +137,13 @@ export default {
        正常访问不带参数时完全走 useHud 的真实联动（下面的 weatherEffect 覆盖同名键）。 */
     const previewFx = previewEffectOf(typeof window !== 'undefined' ? window.location.search : '');
     const weatherEffect = computed(() => previewFx || hud.weatherEffect.value);
-    return { cardView: cards.view, runCard: cards.run, ...hud, ...derived, ...sceneRunner, weatherEffect };
+    /* 2D 户型图的房间高亮：只关联开着的灯（插件类型 light，与 3D 房间受光同口径）。
+       与房间 tab 角标（统计所有开启对象）分开派生，绘制层只读 id→灯数映射。 */
+    const roomOnCount = computed(() => derived.roomLightOn.value || {});
+    return {
+      cardView: cards.view, runCard: cards.run, ...hud, ...derived, ...sceneRunner,
+      weatherEffect, roomOnCount,
+    };
   },
 
   data() {
@@ -151,6 +167,18 @@ export default {
       /* 每层上一次切层的实测重建耗时（ms，floorIdx → ms）。切层遮罩的自适应依据：
          超过 ADAPT_MASK_MS 的层下次出遮罩，否则裸切。换项目时清空（户型不同耗时不可比）。 */
       _rebuildMsByFloor: {},
+      /* 2D/3D 展示模式：URL ?show= 调试覆盖 > 持久化偏好 > 默认 3D。
+         2D 用只读 canvas 替代 3D 渲染循环，解决低端手机上卡片点不动的问题。 */
+      stageMode: initialStageMode(
+        typeof window !== 'undefined' ? window.location.search : '',
+        prefGet(PREF_KEYS.stageMode, MODE_3D),
+      ),
+      /* 暗色主题：isNight() 是模块单例、不响应式，必须订阅 LIGHTING_EVENT 才能
+         让 2D 画布在切换夜间时重绘（与 NightToggle 同款口径） */
+      dark: isNight(),
+      /* 懒加载：两套画布只在第一次进入对应模式时创建/初始化，之后常驻复用 */
+      _3dStarted: false,
+      planMounted: false,   // 2D 画布是否已首次挂载（挂载后用 hidden 类切显示，不销毁）
     };
   },
 
@@ -173,6 +201,18 @@ export default {
 
     cur() { return this.project ? this.project.floors[this.floorIdx] : null; },
     floors() { return (this.project && this.project.floors) || []; },
+    /* 手机端（App 壳 + 窄屏）或 URL 调试参数：允许长按图标切换 2D/3D */
+    switchable() {
+      return canSwitchMode(this.inApp, this.wide, !!modeFromSearch(window.location.search));
+    },
+    /* 宽屏下 2D 画布铺满整页，但可视区是左栏（右栏 340px 是卡片列），
+       所以绘制中心要向左偏半栏，与 3D 用 setViewOffset 对中的口径一致。
+       注意：这只是兜底值。宽屏的实际中心与缩放宽度由 FloorPlan2d 按
+       CONTENT_MIN_W 托底后的左列宽实测计算（viewOx / viewW），
+       临界宽度下左列被托到 320px，中心并不等于「整屏中心左移 170px」。 */
+    planOffsetX() { return this.wide ? -(RIGHT_PANEL_W / 2) : 0; },
+    /* HA 推送版本号：2D 户型图的设备/房间状态靠它触发重绘 */
+    haVersion() { return useHaStore().entityVersion; },
 
     /* 是否允许使用空壳原生桥：只看 AppShell 是否存在 —— 原生桥只在壳的 WebView 里
        注入，普通浏览器恒 undefined，不会误触发；URL 无需追加任何参数 */
@@ -201,6 +241,9 @@ export default {
     /* 启动三段（见 useStageBoot.js）：① 数据 + HA 提前连接 → ② 等非 3D 区域真实上屏
      * → ③ 才进 3D 重建。慢设备上第 ③ 段的同步 rebuild 不再拖住卡片/天气/楼层按钮。 */
     async init() {
+      /* 首屏就是 2D（偏好 / URL 调试）：2D 画布随页面一起挂载 */
+      if (this.stageMode === MODE_2D) this.planMounted = true;
+
       /* 段 1：目录 / 项目 / 插件 / HA。onProject 赋值后 v-if="project" 挂载整页，
          HA 连接也在这里发起 —— 非 3D 区域此时已能拿到真实数据。 */
       const project = await bootStageData({
@@ -217,13 +260,31 @@ export default {
         onHaChange: () => this.onHAChange(),
       });
 
+      /* 主题初始化：夜间偏好原本只在 startStage3D 内部由 initLighting() 读取，
+       * 2D 模式跳过了 3D 就会读到默认亮色、且刷新后不恢复。initLighting 幂等，
+       * 这里无条件先跑一次（applyTheme 写 data-theme + 广播 LIGHTING_EVENT），
+       * 3D 启动时内部那次重复调用只是换 project 引用，无副作用。 */
+      initLighting(project, () => this.floorIdx);
+      this.dark = isNight();   // 同步一次（广播可能早于本组件 mounted 的订阅）
+
       /* 段 2：让非 3D 区域真实上屏后再进 3D —— 这是它不被 3D 重建阻塞的关键。
          慢设备等 HA 首帧数据到齐（waitForCardsReady）；快设备无重建瓶颈，
-         只需 nextTick + 双 rAF（waitForPaint）即可。 */
-      if (this.isSlow) await waitForCardsReady();
+         只需 nextTick + 双 rAF（waitForPaint）即可。
+         2D 模式不需要等 HA 首帧（画布可先空着，HA 到齐后再重绘），用更快的 waitForPaint。 */
+      if (this.stageMode === MODE_2D) await waitForPaint();
+      else if (this.isSlow) await waitForCardsReady();
       else await waitForPaint();
 
-      /* 段 3：3D 舞台重活。容器 #pstage 此刻已上屏，rebuild 再慢也不影响上面的卡片。 */
+      /* 段 3：仅 3D 模式启动 3D 舞台。2D 模式完全不 init WebGL / 不起渲染循环，
+         这是手机端性能问题的根治点。3D 采用懒加载：首次切到 3D 才真正启动。 */
+      if (this.stageMode === MODE_3D) await this.start3D(project);
+    },
+
+    /* 3D 舞台启动（懒加载，幂等）：init + rebuild + frame + 光照 + 渲染循环。
+     * 首次进入 3D 才调用；从 2D 切回时若已启动过，只重启循环（见 toggleStageMode）。 */
+    async start3D(project) {
+      if (this._3dStarted) return;
+      this._3dStarted = true;
       await startStage3D({
         stageId: 'pstage',
         project,
@@ -242,11 +303,55 @@ export default {
           this.applyStageMode();  // 标签显隐 ⇔ 点击语义；窄屏强制不显示标签（点设备执行）
         },
       });
-
-      /* 3D 首帧要下一帧才画出来：再等一帧才撤占位，避免露一下空白画布。
-         只对慢设备有意义（快设备压根没挂载占位），但置位本身幂等、无副作用。 */
+      /* 3D 首帧要下一帧才画出来：再等一帧才撤占位，避免露一下空白画布。 */
       await new Promise((r) => requestAnimationFrame(r));
       this.stageReady = true;
+    },
+
+    /* 长按房子图标切换 2D/3D：
+     * - 切到 2D：停掉 3D 渲染循环（stopLoop，不是 dispose —— 保留场景以便秒切回来），
+     *   隐藏 #pstage 容器；2D 画布首次进入时才挂载（懒加载）。
+     * - 切回 3D：若 3D 已启动过， resize + 重取景 + startLoop 即可（零重建）；
+     *   否则走 start3D 懒加载。2D 画布卸载，避免空占内存。
+     * 两套都渲染过之后，切换只是显示层的 hide/show + 循环的停/起，不重复渲染。 */
+    async toggleStageMode() {
+      if (!this.switchable) return;
+      const to = nextMode(this.stageMode);
+      if (to === this.stageMode) return;
+      this.stageMode = to;
+      prefSet(PREF_KEYS.stageMode, to);
+
+      if (to === MODE_2D) {
+        /* 懒加载：首次进入 2D 才挂载画布组件；之后常驻（hidden 切换）不重复渲染 */
+        this.planMounted = true;
+        if (this._3dStarted && View3D.stopLoop) View3D.stopLoop();
+        this.toastMsg('已切换到 2D 户型图');
+      } else {
+        if (this._3dStarted) {
+          /* 已渲染过：只重启循环 + 重取景，不 rebuild（容器一直在 DOM 里）。
+             零重建、秒切，stageReady 仍为 true → 加载动画条件不满足，无需让帧。 */
+          this.$nextTick(() => {
+            View3D.resize();
+            this.fitStage();
+            if (View3D.startLoop) View3D.startLoop();
+          });
+        } else {
+          /* 首次从 2D 切回 3D：start3D 里的 rebuild 是同步重活，慢设备能占满主线程几百 ms~数秒。
+             stageMode 已是 3d、stageReady 仍 false →「3D 场景加载中…」占位（p-stage-loading）的
+             v-if 此刻虽已满足，但 Vue 刷 DOM + 浏览器绘制都要时间：若紧接着同步进 rebuild，
+             那一帧根本没机会画出来，用户看到的还是旧 2D 画面冻住、像卡死。首屏路径正是靠
+             waitForCardsReady/waitForPaint 先让占位上屏才避免这点，这里补上同款让帧 + 短缓冲，
+             让波纹动画先真正转起来再重建。动画是 transform/opacity 合成属性，rebuild 卡主线程
+             时也照常动（见 StageSurface .p-stage-loading 注释）；rebuild 完 stageReady 置真即撤。
+             快设备（isSlow=false，不挂占位动画）无需让帧，保持秒切。 */
+          if (this.isSlow) {
+            await waitForPaint();
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          await this.start3D(this.project);
+        }
+        this.toastMsg('已切换到 3D 视图');
+      }
     },
 
     /* ---------------- 交互 ---------------- */
@@ -262,7 +367,33 @@ export default {
       this.sel = selOfPick(hit) || ALL();
     },
 
+    /* 2D 户型图点设备：走与 3D toggleDevice 完全相同的执行入口（HA.toggle），
+       插件 click 规格 / clickSvc 覆盖 / 自定义函数 / 冷却都由那里统一处理。
+       设备实例是完整对象（type/style/fields 绑定都在），不能只挑 entityId 重建。
+       ★ 防误触（2026-12-09）：2D 展示下只允许「灯」响应点击，其余设备（开关 / 窗帘 /
+       空调 / 传感器…）一律忽略。判据走 devKindOf —— 以设备 style 所属插件的 def.type
+       为准（插件类型优先，缺省才回退实体域），与房间开灯角标同口径，避免只按 entityId
+       误判（如 switch 域但用了灯光插件造型的灯仍能点）。仅此 2D 入口受限；3D 点设备
+       仍走 onPick3D + 引擎 toggleDevice，功能与点击逻辑完全不变。 */
+    onTapDevice2d(dev) {
+      if (!dev || devKindOf(dev) !== 'light') return;
+      try {
+        const A = window.HA;
+        if (!A || typeof A.toggle !== 'function') return;
+        A.toggle(dev, dev.type || String(dev.entityId || '').split('.')[0]);
+      } catch (e) {
+        this.toastMsg('操作失败：' + ((e && e.message) || e));
+      }
+    },
+
     async selectFloor(i) {
+      /* 2D 模式：楼层切换只换画布数据（FloorPlan2d 的 floor watcher 自动重绘），
+         完全不碰 3D 引擎 —— 这里也避免 2D 首次进入时 rebuildAsync 在未 init 的
+         View3D 上空跑一遍。 */
+      if (this.stageMode === MODE_2D) {
+        this._applyFloorState(i);
+        return;
+      }
       /* 窄屏切层统一走相位让帧重建（rebuildAsync）；遮罩则按「自适应实测」决定：
          该层上一次重建耗时 > ADAPT_MASK_MS 才出遮罩（慢层给出转圈反馈 + 等上屏的
          双 rAF/50ms 都只在这一路），快层裸切 —— 旧画面冻结零点几秒后新楼层直接弹出，
@@ -336,10 +467,15 @@ export default {
     focusRoom(id) {
       if (!id) {
         this.sel = ALL();
+        /* 2D：焦点由 activeId 传给 2D 画布重绘（锚点回整层），不碰未初始化的 3D 引擎 */
+        if (this.stageMode === MODE_2D) return;
         this.fitStage(true);          // 房间 → 全屋 也要飞回去（不再硬切）
         return;
       }
       this.sel = { kind: 'room', id };
+      /* 2D：切焦点到房间，2D 画布 watch focusId 重绘（锚点=房间中心、放大填满），
+         同样不碰 3D。3D 才飞镜头。 */
+      if (this.stageMode === MODE_2D) return;
       this.fitRoom(id, true);
     },
 
@@ -356,8 +492,9 @@ export default {
 
     onHAChange() {
       /* 实体版本由 bridge.js 统一写进 ha store，派生 computed 自动重算，本页不再自己 ++。
-       * 静默重绘底座（useSceneMode.refresh3dQuiet，审计 2.17 补齐漂移的 try/catch）。 */
+       * 2D 模式：房间高亮与设备状态靠 haVersion → FloorPlan2d 重绘，不碰 3D 引擎。 */
       this.checkSceneWatchers();
+      if (this.stageMode === MODE_2D) return;
       this.refresh3dQuiet(() => View3D.refresh());
     },
 
@@ -442,6 +579,9 @@ export default {
        走平滑逼近模式持续跟手（指数收敛、新目标不断覆盖，无跳变），松手后自然
        收敛到最后一次尺寸的目标 —— 不需要额外的「收尾重算」，也就没有收尾跳变。 */
     onViewportChange() {
+      /* 2D 模式：3D 未启动（或已停循环），跳过 3D 取景；2D 画布由自己的
+         ResizeObserver 重绘，这里不碰引擎，避免把隐藏的 3D 也拉起来。 */
+      if (this.stageMode === MODE_2D) return;
       if (typeof View3D === 'undefined' || !View3D.resize) return;
       this._visH = null;                   // 窗口尺寸变了：缓存的显示区域高度作废
       View3D.resize();
@@ -468,6 +608,11 @@ export default {
       console.error('[panel] 启动失败:', e);
       this.toastMsg('页面加载失败：' + ((e && e.message) || e));
     });
+    /* 夜间主题订阅：isNight() 不响应式，切主题时同步给 2D 画布重绘 */
+    this._onLighting = (ev) => {
+      this.dark = ev && ev.detail ? !!ev.detail.night : isNight();
+    };
+    window.addEventListener(LIGHTING_EVENT, this._onLighting);
     window.addEventListener('resize', this.onViewportChange);
     /* 手势接在 document 上并显式 passive:false（条件式 preventDefault 必须可生效）；
        用 target.closest('.p-shell') 过滤，v-if="project" 的晚挂载也能接到。 */
@@ -487,6 +632,7 @@ export default {
   },
 
   beforeUnmount() {
+    window.removeEventListener(LIGHTING_EVENT, this._onLighting);
     window.removeEventListener('resize', this.onViewportChange);
     document.removeEventListener('touchstart', this.onStageTouchStart);
     document.removeEventListener('touchmove', this.onStageTouchMove);

@@ -10,6 +10,9 @@
 import './login.css';
 import { initTvFocus } from './engine/tvFocus';
 import { PREF_KEYS, prefBool } from './services/prefs';
+import { installNoSelect } from './services/noSelect';   // 全局禁文本选中（登录卡片同理）
+
+installNoSelect();
 
 /* 主题跟随大屏展示页：读同一个偏好键 ha3d.nightMode（prefs.js 唯一入口），首帧写入
  * <html data-theme="dark">，与 main-index.js 的防闪写法一致。登录页是大屏之外独立文档，

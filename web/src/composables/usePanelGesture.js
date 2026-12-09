@@ -13,6 +13,7 @@
  * 纯计算前置在 model/panelGesture.js / model/tapGesture.js（可 Node 单测）。
  */
 import { STAGE_BAND_INIT } from '../model/stageLayout.js';
+import { STAGE_BAND_EVENT } from '../model/planViewport.js';
 import {
   stageBounds, wheelHScroll,
   splitVerticalGesture, sampleMove, flingVelocity, nextFlingVelocity, flingFrameDt,
@@ -57,6 +58,11 @@ export const panelGestureMethods = {
     this._stageFrac = h / H;
     if (this._shell) this._shell.style.setProperty('--p-band', String(this._stageFrac));
     this._visH = null;                   // 白纸/场景行位置变了：下一帧重新实测显示区域
+    /* 2D 画布铺满全屏、尺寸不随舞台带变化，ResizeObserver 收不到压缩。
+       广播实测布局，让 2D 与 3D 一样按剩余可视区同步缩放（quick 阶段也逐帧跟随）。 */
+    if (typeof window !== 'undefined' && window.dispatchEvent) {
+      window.dispatchEvent(new CustomEvent(STAGE_BAND_EVENT, { detail: { height: h } }));
+    }
     /* quick = 惯性阶段：每帧都 alignStageView + refocus 会在手机上掉帧，
        这里只改 CSS 变量，惯性收尾时由 _flingFinish() 统一补一次构图。 */
     if (quick) { this._bandDirty = true; return true; }

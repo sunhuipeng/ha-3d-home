@@ -209,3 +209,53 @@ test('gestureState 是模块单例：指令读到的就是 PanelApp 写的那份
   m.el.fire(PU);
   assert.equal(m.calls(), 0);
 });
+
+/* —— { tap, long } 对象 binding（左上角房子图标：点=设置页，长按=切 2D/3D）——
+ * 回归 2026-12-09 事故：updated 钩子拿对象 binding 与 st.handler(函数) 直接比，
+ * 恒不相等 → 每次重渲染把 handler 覆盖成空函数。症状正是「长按有用、轻点没反应」。 */
+function mountPair() {
+  beginGesture();
+  setFlingRunning(false);
+  const el = mockEl();
+  let taps = 0, longs = 0;
+  const dir = createTapDirective({ isNarrow: () => true, hasPointer: true });
+  const binding = { value: { tap: () => { taps++; }, long: () => { longs++; } } };
+  dir.mounted(el, binding);
+  return {
+    el, dir,
+    taps: () => taps,
+    longs: () => longs,
+    /* 模拟 Vue 的 patch：houseTap 是 computed，每次求值返回**新对象** */
+    repatch() {
+      dir.updated(el, { value: { tap: () => { taps++; }, long: () => { longs++; } } });
+    },
+  };
+}
+
+test('对象 binding：重渲染后轻点仍提交 tap（旧代码此处会清空 handler）', () => {
+  const p = mountPair();
+  p.repatch();
+  p.el.fire(PN);
+  p.el.fire(PU);
+  assert.equal(p.taps(), 1, '轻点必须仍然唤出设置页');
+  assert.equal(p.longs(), 0);
+});
+
+test('对象 binding：重渲染后长按走 long，抬手不再补一次 tap', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = mountPair();
+  p.repatch();
+  p.el.fire(PN);
+  t.mock.timers.tick(500);            // 越过 LONG_PRESS_MS
+  assert.equal(p.longs(), 1, '长按切 2D/3D 不受影响');
+  p.el.fire(PU);
+  assert.equal(p.taps(), 0, '长按已执行，抬手不能又弹设置页');
+});
+
+test('对象 binding：换成纯函数 binding 后 updated 同步，不会沿用旧 long', () => {
+  const p = mountPair();
+  const onlyTap = () => {};
+  p.dir.updated(p.el, { value: onlyTap });
+  assert.equal(p.el.__tapState.handler, onlyTap, '函数 binding 直接作为 tap');
+  assert.equal(p.el.__tapState.longHandler, null, '函数 binding 没有长按');
+});

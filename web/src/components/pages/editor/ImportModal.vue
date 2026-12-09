@@ -34,7 +34,8 @@
           <button class="tb-btn tiny" :disabled="keyBusy" @click="genInstallKey">{{ keyBusy ? '生成中…' : (keyTail ? '重新生成' : '生成密钥') }}</button>
         </div>
         <div class="imp-key-row" v-if="keyValue">
-          <code>{{ keyValue }}</code>
+          <!-- .selectable：全局禁选中的白名单，这串密钥要能点击全选（style.css 里 user-select:all） -->
+          <code class="selectable">{{ keyValue }}</code>
           <button class="tb-btn tiny" @click="copyInstallKey">{{ keyCopied ? '已复制' : '复制' }}</button>
         </div>
         <div class="imp-key-s" v-else-if="keyTail">已设置 · 末 4 位 <code>{{ keyTail }}</code>，重新生成才会显示完整值</div>

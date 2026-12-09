@@ -143,6 +143,16 @@ export function devTypeOf(d) {
   return d.type || deviceTypeOf(d.entityId);
 }
 
+/* 设备归属类型（插件口径）：插件 def.type 是 HA 域或 door/window，与 3D 插件链路一致。
+ * 例：实例 d.type='switch' 但 style 属于 light 插件 → 这里判为 light。
+ * 插件未就绪 / 无匹配时回退 devTypeOf，保证首屏也有稳定结果。 */
+export function devKindOf(d) {
+  const base = devTypeOf(d);
+  const PE = (typeof window !== 'undefined') ? window.PluginEngine : null;
+  const def = PE && typeof PE.defFor === 'function' ? PE.defFor(base, d && d.style) : null;
+  return (def && def.type) || base;
+}
+
 /* 设备面板的分类页签 —— 全部由 DEVICE_TYPES 派生，新增/删除设备类型只改上面那张表，UI 不用动。
  * 顺序: 全部 → 各固定类型（DEVICE_TYPES 声明顺序）→ 其他 → 已添加
  * 全部/其他/已添加 是面板专用视图（不是设备类型），固定保留在两端。 */

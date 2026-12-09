@@ -34,6 +34,10 @@ const HAS_POINTER = typeof window !== 'undefined'
    否则一次异常序列会把按钮永久卡在「点不动」。只用于关联事件，不是防误触时间窗。 */
 const TAP_CLICK_WINDOW_MS = 700;
 
+/* 长按阈值：与 3D 引擎的重设锚点长按（500ms）同口径。只对 binding 传了
+ * { tap, long } 对象形式的按钮生效，函数形式（现有所有按钮）行为零变化。 */
+const LONG_PRESS_MS = 500;
+
 /* 点按判定模式从 ui store 的 jsGesture 取，与卡片控件 / PanelApp 手势白名单是同一份真相。
    jsGesture = 窄屏 ∥ app 壳（含 TV 宽屏）—— 这些场景纵向滚动由 JS 手动分发，
    必须把 click 判定收回 pointer 序列，否则滚动后补发的 click 会误触发按钮。
@@ -46,14 +50,23 @@ function defaultNarrow() {
 }
 
 function createState(el, handler, isNarrow, hasPointer) {
+  /* 兼容两种 binding：函数 = 只有短按；{ tap, long } = 短按 + 长按二选一 */
+  const opts = (handler && typeof handler === 'object') ? handler : { tap: handler };
   const st = {
-    handler: typeof handler === 'function' ? handler : () => {},
+    handler: typeof opts.tap === 'function' ? opts.tap : () => {},
+    longHandler: typeof opts.long === 'function' ? opts.long : null,
+    longTimer: null,
+    longFired: false,    // 本轮已判为长按：pointerup 不再提交短按
     armed: false,        // 本轮 pointer 序列已进入 tap 判定
     sawPointer: false,   // 本次 click 之前是否收到过我们的 pointerdown
     lastDownAt: 0,       // 最近一次 tap 模式 pointerdown 的时间（关联合成 click）
     committedAt: 0,      // 最近一次 pointerup 真正提交的时间（紧随的 click 必须吞）
     id: null, x0: 0, y0: 0,
     moved: false, wasFling: false, cancelled: false,
+
+    clearLong() {
+      if (st.longTimer) { clearTimeout(st.longTimer); st.longTimer = null; }
+    },
 
     onDown(e) {
       st.sawPointer = false;
@@ -72,6 +85,16 @@ function createState(el, handler, isNarrow, hasPointer) {
       st.y0 = e.clientY;
       st.moved = false;
       st.cancelled = false;
+      st.longFired = false;
+      st.clearLong();
+      if (st.longHandler) {
+        st.longTimer = setTimeout(() => {
+          st.longTimer = null;
+          if (!st.armed || st.moved || st.cancelled) return;
+          st.longFired = true;
+          try { st.longHandler(e); } catch (_) { /* 业务异常不影响手势状态机 */ }
+        }, LONG_PRESS_MS);
+      }
       /* 按下瞬间快照：pointerdown 早于 touchstart，而 PanelApp 在 touchstart 里
          会 _flingStop()，所以只能在这里读到「按下时惯性还在跑」。 */
       st.wasFling = gestureState.flingRunning;
@@ -82,11 +105,14 @@ function createState(el, handler, isNarrow, hasPointer) {
 
     onMove(e) {
       if (!st.armed || e.pointerId !== st.id) return;
-      if (tapExceedsMove(st.x0, st.y0, e.clientX, e.clientY)) st.moved = true;
+      if (tapExceedsMove(st.x0, st.y0, e.clientX, e.clientY)) { st.moved = true; st.clearLong(); }
     },
 
     onUp(e) {
       if (!st.armed || e.pointerId !== st.id) return;
+      st.clearLong();
+      /* 长按已经执行过：抬手不再提交短按（否则切完模式又弹设置页） */
+      if (st.longFired) { st.armed = false; st.sawPointer = false; return; }
       const inside = tapInside(el.getBoundingClientRect(), e.clientX, e.clientY);
       const fire = tapShouldFire({
         moved: st.moved,
@@ -105,6 +131,7 @@ function createState(el, handler, isNarrow, hasPointer) {
 
     onCancel(e) {
       if (!st.armed || e.pointerId !== st.id) return;
+      st.clearLong();
       st.cancelled = true;
       st.armed = false;
     },
@@ -169,13 +196,26 @@ export function createTapDirective(opts = {}) {
        * "on tv-clickable" 变成 "on"，于是 tvFocus.collect() 收不到楼层区 → 进不去楼层）。
        * updated 在每次这类 patch 后都会触发，无条件补回即可根治，且 add 幂等无副作用。 */
       if (el.classList && !el.classList.contains('tv-clickable')) el.classList.add('tv-clickable');
-      if (st && binding.value !== st.handler) {
-        st.handler = typeof binding.value === 'function' ? binding.value : () => {};
+      if (!st) return;
+      /* ★ { tap, long } 对象 binding 必须拆开再同步 ★
+       * 旧写法直接拿 binding.value 与 st.handler（存的是 tap 函数）比较：houseTap 每次
+       * 求值都返回新对象，两者恒不相等 → 每次重渲染都把 st.handler 覆盖成空函数，
+       * 而 longHandler 没被覆盖。表现就是「长按还能切模式，轻点唤设置页彻底没反应」
+       * （2026-12-09 用户报的就是这个）。这里按函数 / 对象两种形态解构，两个都跟上。 */
+      const v = binding.value;
+      const isObj = v && typeof v === 'object';
+      const tapFn = typeof (isObj ? v.tap : v) === 'function' ? (isObj ? v.tap : v) : () => {};
+      const longFn = isObj && typeof v.long === 'function' ? v.long : null;
+      if (tapFn !== st.handler) st.handler = tapFn;
+      if (longFn !== st.longHandler) {
+        st.longHandler = longFn;
+        if (!longFn) st.clearLong();   // 长按回调被撤掉时，停掉还在跑的那颗计时器
       }
     },
     unmounted(el) {
       const st = el.__tapState;
       if (!st) return;
+      st.clearLong();
       if (el.classList) el.classList.remove('tv-clickable');
       el.removeEventListener('pointerdown', st.onDown);
       el.removeEventListener('pointermove', st.onMove);

@@ -14,11 +14,15 @@ import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import { installAppBridge, installHaBridge } from './bridge';
 import './style.css';
+/* 全局禁止文本选中：CSS 锁（style.css 的 * 规则）+ 本调用兜底 selectstart /
+   触屏 contextmenu。必须在挂载前装好，首屏手势就生效。 */
+import { installNoSelect } from './services/noSelect';
 /* 首帧防闪：style.css 已注入，挂载前先把夜间主题写上（走 prefs 唯一入口，不裸写
    localStorage）。3D 光照与房间亮度的完整初始化在 useStageBoot 里做。 */
 import { PREF_KEYS, prefBool } from './services/prefs';
 import { installApiAuthGuard } from './services/apiAuth';  // 我方 API 401 → 登录页（与 HA 鉴权无关）
 installApiAuthGuard();   // 须早于任何组件 init() 发 /api/ 请求；只装一次
+installNoSelect();       // 禁文本选中：CSS 之外的兜底，装早于 mount 才管首屏拖拽
 if (prefBool(PREF_KEYS.nightMode, false)) document.documentElement.setAttribute('data-theme', 'dark');
 /* MDI 图标字体（HA 实体 attributes.icon 的渲染底座，见 services/haIcon.js）：
  * 场景磁贴 / 场景列表用。woff2 约 400KB，随 bundle 离线分发；只在本页引入，

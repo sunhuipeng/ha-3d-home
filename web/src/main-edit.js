@@ -7,8 +7,10 @@ import 'element-plus/dist/index.css';
 import EditApp from './EditApp.vue';
 import { installAppBridge, installHaBridge } from './bridge';
 import { installApiAuthGuard } from './services/apiAuth';  // 我方 API 401 → 登录页（与 HA 鉴权无关）
+import { installNoSelect } from './services/noSelect';     // 全局禁文本选中（CSS 兜底）
 import './style.css';
 installApiAuthGuard();   // 须早于任何组件 init() 发 /api/ 请求；只装一次
+installNoSelect();       // 编辑页拖画布时同样不能让文字拖蓝
 /* 编辑页恒为浅色：不再做展示页那种「挂载前写 data-theme=dark」的首帧防闪。
    edit.html 的 <html data-page="edit"> + style.css 的 :not() 兜底 + lighting.js 的
    S.editPage 三重保证：夜间偏好不影响编辑页 UI，3D 场景光照也恒为白天基线。 */
