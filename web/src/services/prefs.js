@@ -28,7 +28,6 @@ export const PREF_KEYS = {
   /* —— 数值 —— */
   displayFloor: 'ha3d.displayFloor',   // 大屏：上次查看的楼层索引
   lightLevel: 'ha3d.lightLevel',       // 全站：全局亮度微调 20~100（%），叠加在日/夜基线之上
-  stageMode: 'ha3d.stageMode',         // 展示页：2D/3D 模式（手机端长按图标切换）
 };
 
 const LS = typeof localStorage !== 'undefined' ? localStorage : null;

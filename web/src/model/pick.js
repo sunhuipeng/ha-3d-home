@@ -88,7 +88,7 @@ export function applySceneMode(V3, labelsVisible, onHit) {
 }
 
 /* 选中项 → 场景高亮（房间地面提亮 + 描边 / 设备脚下圆环）
- * visible === false 时一律清空：2D 模式、大屏关卡片后不该留一圈高亮在场景里。
+ * visible === false 时一律清空：编辑页 2D 模式、展示页关卡片后不该留一圈高亮在场景里。
  * kind:'all'（全屋）没有具体的几何对象，直接当"无高亮"处理。 */
 export function applyPickHi(V3, sel, visible) {
   if (!V3 || typeof V3.setPick !== 'function') return;

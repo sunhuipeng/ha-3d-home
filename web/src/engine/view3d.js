@@ -23,6 +23,7 @@ import { roomClimate, roomHasClimate } from '../model/roomClimate.js';
 import { deviceFromHits } from '../model/pick.js';
 import { PluginEngine, DEFAULT_OPENING_W } from './plugins.js';
 import { applyLegacyRenderer } from './three-legacy.js';
+import { createBuildGate, isInputActive, PHASE_SLICE_MS } from '../model/buildScheduler.js';
 
 /* 缺省机位（frame 未传 dir 时 / focusRoom 回退共用一份；页面的初始机位各自声明） */
 const DEFAULT_CAM_DIR = [8, 9, 10];
@@ -382,6 +383,18 @@ export const View3D = {
    * 重建完成只渲染一次，也避免中间态光源数量触发多轮着色器编译。 */
   _building: false,
 
+  /* 输入感知重建调度（展示页）：异步重建的每个让帧点查询闸门，用户正在点 / 摸 / 拖
+   * 就暂停推进，把主线程让给事件处理；停手后再继续。探针只在异步重建期间绑定，
+   * capture 阶段只记时间戳、不做任何重活（细节见 _bindInputProbe）。 */
+  _buildGate: createBuildGate(),
+  _buildGen: 0,          // 构建代号：新重建 ++，旧重建发现自己过期就自行退出
+  _inputProbeBound: false,
+  _inputProbeFns: null,
+  /* 首屏「整段就绪再揭示」：hold 期间吞掉所有 render（_building 保持 true），
+   * 容器 visibility:hidden 连标签一起不露出；背景插件应用完再由 revealStage()
+   * 统一 render + 显示。切层不启用，保留「先房屋后背景」的低掉帧路径。 */
+  _holdReveal: false,
+
   /* ---------------- 懒加载层缓存（仅展示页启用，编辑页不启用） ----------------
    * 每层首次显示时照常相位化构建，建完整组缓存（root + 标签 DOM + 派生量 + 插件实例）；
    * 之后切回该层只做 detach/attach 换组，几十毫秒级秒切。缓存永不淘汰 —— 家庭户型
@@ -582,7 +595,7 @@ export const View3D = {
     yield 'teardown';   // 相位边界：旧场景已拆完，新场景还没开始建
 
     const fl = project.floors[this.currentFloorIdx];
-    if (!fl) { this._building = false; return; }
+    if (!fl) { this._endBuilding(); return; }
     this.wallH = fl.height || DEFAULT_FLOOR_H;
     // 墙面不透明度(%)：按楼层记忆，默认 45
     this._wallOpacity = (fl.wallOpacity != null ? fl.wallOpacity : 45) / 100;
@@ -603,14 +616,31 @@ export const View3D = {
     }
     yield 'walls';   // 相位边界：墙体（含掏洞）已建完
     // 门/窗 = type:'door'/'window' 的贴墙设备，与设备走同一条建造路径（模型/热区/标签/点击全套同构）
+    /* 逐实例切片：原来的 forEach 一次跑完整组，设备多时单个相位就是几百 ms~1s 的
+     * 长任务，让帧也救不了「点在中段没反应」。现在每累计 PHASE_SLICE_MS 就 yield
+     * 一次 —— 同步 build() 驱动只是多几次 it.next()，行为零变化；buildAsync()
+     * 则自动在每个切片边界让帧 + 查询输入闸门。 */
+    let slice = performance.now();
     if (window.PluginEngine) {
-      (fl.windows || []).forEach((wd) => this.buildDevice(wd, 'window'));
-      (fl.doors || []).forEach((d) => this.buildDevice(d, 'door'));
+      for (const wd of (fl.windows || [])) {
+        this.buildDevice(wd, 'window');
+        if (performance.now() - slice >= PHASE_SLICE_MS) { yield 'opening'; slice = performance.now(); }
+      }
+      for (const d of (fl.doors || [])) {
+        this.buildDevice(d, 'door');
+        if (performance.now() - slice >= PHASE_SLICE_MS) { yield 'opening'; slice = performance.now(); }
+      }
     }
     yield 'openings';   // 相位边界：门窗（贴墙设备）已建完
-    (fl.furniture || []).forEach((f) => this.buildFurniture(f));
+    for (const f of (fl.furniture || [])) {
+      this.buildFurniture(f);
+      if (performance.now() - slice >= PHASE_SLICE_MS) { yield 'furniture'; slice = performance.now(); }
+    }
     yield 'furniture';   // 相位边界：家具已建完
-    (fl.devices || []).forEach((d) => this.buildDevice(d));
+    for (const d of (fl.devices || [])) {
+      this.buildDevice(d);
+      if (performance.now() - slice >= PHASE_SLICE_MS) { yield 'device'; slice = performance.now(); }
+    }
     yield 'devices';   // 相位边界：设备已建完（通常是最大的一相位）
 
     /* 房屋整体基准高度：设备/家具/门窗都挂在 root 下，它们的高度仍然是「相对房屋」的，
@@ -661,8 +691,7 @@ export const View3D = {
       else if (floorChanged) requestAnimationFrame(replay);
       else this._bgReplay = setTimeout(replay, 160);
     }
-    this._building = false;
-    this.render();
+    this._endBuilding();
     /* 楼层重建后房间 mesh 全是新的（亮度表按 roomId 重放过，但可能是上一层的数据）。
      * 通知 lighting.js 按当前楼层重算；不在引擎里直接 import lighting，避免循环依赖。 */
     if (typeof window !== 'undefined' && window.dispatchEvent && typeof CustomEvent === 'function') {
@@ -691,6 +720,98 @@ export const View3D = {
   _asyncBuild: false,
   _bgReplayNow: null,
 
+  /* 首屏揭示控制：hold → 构建 → 背景/取景/光照全部就绪 → reveal。
+   * visibility:hidden 只隐藏不撤布局，resize 仍拿到真实尺寸；标签 DOM 一并隐藏，
+   * 不会出现「房子还没画好、标签先飘出来」。 */
+  holdStage() {
+    this._holdReveal = true;
+    this._building = true;
+    if (this.wrap) this.wrap.style.visibility = 'hidden';
+  },
+
+  revealStage() {
+    if (!this._holdReveal) return;
+    this._holdReveal = false;
+    this._building = false;
+    if (this.labels.length) this.updateLabels();   // 标签位置同步到位再露面，避免闪一下旧位置
+    this.render();                       // 完整场景（房屋 + 背景 + 标签）一次画好
+    if (this.wrap) this.wrap.style.visibility = '';
+  },
+
+  /* 隐藏期预编译（首屏「上屏那一帧卡」的根治）：
+   * hold 期间 _building=true 吞掉所有 render，导致几百个材质一次都没 linkProgram —— 
+   * revealStage 那帧是首次真渲染，边画边编译同步卡住主线程，正是用户感到「3D 出来
+   * 那一刻顿一下」的来源。这里趁画布仍不可见先 compileAsync 把所有 program 编译好
+   * （KHR_parallel_shader_compile 支持时 GPU 并行、JS 轮询不阻塞），再往隐藏画布画
+   * 一帧把 draw call 也 warm 掉，让 reveal 那帧只剩「合成上屏」。
+   * 整段先过输入闸门：用户正点/拖时把这块同步 submit 也往后挪。
+   * 返回 false = 构建代号已过期，调用方仍在 finally 里 reveal，不会卡死。 */
+  async precompileAsync(gen) {
+    if (gen == null) gen = this._buildGen;
+    if (!this.webglOk || !this.renderer) return true;
+    if (!(await this._yieldForInput(gen))) return false;
+    try {
+      if (typeof this.renderer.compileAsync === 'function') {
+        await this.renderer.compileAsync(this.scene, this.camera);
+      }
+    } catch (_) { /* 个别 WebGL 实现编译失败不阻断揭示，render 会现场兜底 */ }
+    if (gen !== this._buildGen) return false;
+    /* program 已 ready，绕过 _building 守卫往隐藏画布画一帧预热 GPU，再让一帧给提交。
+       画布此时 visibility:hidden，用户看到的仍是加载轮播，不会露出半成品。 */
+    this.renderer.render(this.scene, this.camera);
+    await new Promise((res) => requestAnimationFrame(res));
+    return gen === this._buildGen;
+  },
+
+  /* 相位收尾的解锁出口：首屏 hold 期间保持 _building=true 吞掉 render，
+   * 由 revealStage() 在全部就绪后统一解锁；其余路径维持原行为。 */
+  _endBuilding() {
+    if (this._holdReveal) return;
+    this._building = false;
+    this.render();
+  },
+
+  /* 输入探针：pointerdown / touchstart / wheel / keydown 一律记时间；pointermove
+   * 只在真正按住拖动时记（PC 上鼠标随便晃一下不该冻结 3D 构建）。capture + passive，
+   * 不改事件语义、不 preventDefault，卡片自己的点击处理完全不受影响。 */
+  _bindInputProbe() {
+    if (this._inputProbeBound || typeof document === 'undefined') return;
+    this._inputProbeBound = true;
+    const note = () => this._buildGate.noteInput(performance.now());
+    const noteMove = (e) => { if (e.buttons > 0 || e.pointerType === 'touch') note(); };
+    const fns = [
+      ['pointerdown', note], ['touchstart', note], ['touchmove', note],
+      ['wheel', note], ['keydown', note], ['pointermove', noteMove],
+    ];
+    this._inputProbeFns = fns;
+    fns.forEach(([t, fn]) => document.addEventListener(t, fn, { capture: true, passive: true }));
+  },
+
+  _unbindInputProbe() {
+    if (!this._inputProbeBound || !this._inputProbeFns) return;
+    this._inputProbeFns.forEach(([t, fn]) => document.removeEventListener(t, fn, { capture: true }));
+    this._inputProbeFns = null;
+    this._inputProbeBound = false;
+  },
+
+  /* 让一帧，并在用户持续操作期间一直让帧、不推进重建。
+   * 返回 false = 构建代号已过期（被更新的重建取代），调用方必须立刻退出。
+   *
+   * 关键：暂停期不能只 await rAF —— rAF 回调后的 await 续体是**微任务**，
+   * 会在当前宏任务末尾先于排队的输入事件跑完，事件照样积压。所以暂停时先
+   * setTimeout(0) 让出一个真正的宏任务窗口给 pointer/touch/wheel 出队，再
+   * rAF 让浏览器绘制，两者交替直到输入沉寂。 */
+  async _yieldForInput(gen) {
+    await new Promise((res) => requestAnimationFrame(res));
+    if (gen != null && gen !== this._buildGen) return false;
+    while (this._buildGate.shouldPause(performance.now())) {
+      await new Promise((res) => setTimeout(res, 0));   // 宏任务窗口：让输入事件先出队
+      await new Promise((res) => requestAnimationFrame(res));
+      if (gen != null && gen !== this._buildGen) return false;
+    }
+    return true;
+  },
+
   /* 同步驱动：相位边界直接跨过，一口气跑完全部相位。
    * 行为与旧的整段 build() 完全一致 —— 编辑页 / 撤销 / 属性面板等所有旧调用方零变化。 */
   build(project, floorIdx, opts) {
@@ -703,23 +824,30 @@ export const View3D = {
   /* 窄屏切层的异步重建：每个相位之间让出一帧 —— 遮罩上的转圈（compositor 动画）
    * 全程不冻，大重建被拆成「拆场景 / 墙体 / 门窗 / 家具 / 设备 / 收尾」多段短忙，
    * 页面不再整块卡死几秒。收尾时就地执行背景插件地形重放（遮罩还罩着，卡顿被盖住）。 */
-  async buildAsync(project, floorIdx, opts) {
+  async buildAsync(project, floorIdx, opts, gen) {
     if (!this.webglOk) return;
+    if (gen == null) gen = ++this._buildGen;
+    this._bindInputProbe();
     this._asyncBuild = true;
+    this._buildGate.reset();
     try {
       const it = this._buildPhases(project, floorIdx, opts);
+      /* 先让一帧再进第一段同步活（teardown）：这段本身可能重建/释放整屋材质，
+       * 放在闸门之后才符合「有输入就不推进」的承诺。 */
+      if (!(await this._yieldForInput(gen))) return;
       let r = it.next();
       while (!r.done) {
-        await new Promise((res) => requestAnimationFrame(res));   // 让出一帧
+        if (!(await this._yieldForInput(gen))) return;
         r = it.next();
       }
     } finally {
-      this._asyncBuild = false;
+      if (gen === this._buildGen) this._asyncBuild = false;
     }
+    if (gen !== this._buildGen) return;
     if (this._bgReplayNow) {
       const replay = this._bgReplayNow;
       this._bgReplayNow = null;
-      await new Promise((res) => requestAnimationFrame(res));   // 房屋本体首帧先上屏
+      if (!(await this._yieldForInput(gen))) return;   // 房屋本体首帧先上屏
       replay();
     }
   },
@@ -728,13 +856,19 @@ export const View3D = {
    * 窄屏切层专用（syncLabels 全量重建标签 DOM 也是一块不小的同步活）；
    * 同步路径 rebuild() 保持原样。 */
   async rebuildAsync(project, floorIdx, opts) {
-    await this.buildAsync(project, floorIdx, opts);
+    const gen = ++this._buildGen;
+    await this.buildAsync(project, floorIdx, opts, gen);
+    if (gen !== this._buildGen) return;   // 已被更新的重建取代：别用旧场景刷标签
     /* 缓存换组命中：标签整树已随缓存挂回，跳过全量重建，只刷一次位置 */
     if (this._lastBuildHit) {
       this.updateLabels();
     } else {
-      await new Promise((res) => requestAnimationFrame(res));
-      this.syncLabels(project);
+      if (!(await this._yieldForInput(gen))) return;
+      /* 首屏 hold（画布不可见）：标签 DOM 全量重建也切片，中途露出也看不见。
+       * 切层路径不 hold：保持同步一次建成，避免让帧间隙露出半成品标签。 */
+      if (this._holdReveal) await this.syncLabelsAsync(project, gen);
+      else this.syncLabels(project);
+      if (gen !== this._buildGen) return;
       if (this.floorCache && this._activeRec) this._activeRec.labels = this.labels;   // 标签入缓存
     }
     this.refresh();
@@ -1581,14 +1715,18 @@ export const View3D = {
 
   /* ---------------- HTML 标签（实时数据显示） ----------------
    * syncLabels 时把每设备重算不变的量缓存进标签记录（DOM 子节点引用、类型、
-   * labelOffset、click 规格）—— updateLabels 每帧跑，这些查询链不在帧循环里重复做 */
-  syncLabels(project) {
-    if (!this.webglOk) return;
+   * labelOffset、click 规格）—— updateLabels 每帧跑，这些查询链不在帧循环里重复做。
+   *
+   * 生成为分片版：设备多时全量 DOM 重建也是一块长任务，首屏 hold 期间画布不可见，
+   * 可按 PHASE_SLICE_MS 切片让帧 + 输入闸门。同步 build 驱动照旧一口气跑完（编辑页、
+   * 撤销零变化）；切层路径有遮罩，保持同步以免中途露出半成品标签。 */
+  *_syncLabelPhases(project) {
+    if (!this.webglOk) return false;
     const wrap = this.wrap;
     this.clearLabels();
-    if (!this.root) return;
+    if (!this.root) return false;
     const fl = project.floors[this.currentFloorIdx];
-    if (!fl) return;
+    if (!fl) return false;
     /* 设备与门/窗同一套标签管线：type 就是插件 type（HA 域或 door/window），
      * 判定/文案/点击全走同一套插件契约 */
     const addLabel = (d, type) => {
@@ -1612,9 +1750,19 @@ export const View3D = {
         off: window.PluginEngine ? PluginEngine.labelOffset(type, d.style) : 0.3,
       });
     };
-    (fl.devices || []).forEach((d) => addLabel(d, devTypeOf(d)));
-    (fl.doors || []).forEach((o) => addLabel(o, 'door'));
-    (fl.windows || []).forEach((o) => addLabel(o, 'window'));
+    let slice = performance.now();
+    for (const d of (fl.devices || [])) {
+      addLabel(d, devTypeOf(d));
+      if (performance.now() - slice >= PHASE_SLICE_MS) { yield 'label'; slice = performance.now(); }
+    }
+    for (const o of (fl.doors || [])) {
+      addLabel(o, 'door');
+      if (performance.now() - slice >= PHASE_SLICE_MS) { yield 'label'; slice = performance.now(); }
+    }
+    for (const o of (fl.windows || [])) {
+      addLabel(o, 'window');
+      if (performance.now() - slice >= PHASE_SLICE_MS) { yield 'label'; slice = performance.now(); }
+    }
 
     /* 房间温湿度标签（独立一套，不是设备标签）：
      *   - 只有绑了 tempEntity / humidityEntity 至少一个的房间才建；
@@ -1622,8 +1770,8 @@ export const View3D = {
      *   - 纯展示：不挂 click、不进 pickGroups、不做 isOn 高亮（温湿度没有开关语义）；
      *   - 与设备标签共用 this.labels 数组 + fragment 缓存，随楼层 stash/restore 一起走。
      * 用独立的 L.kind='room' 标记，updateLabels 据此分流文案与定位。 */
-    ((fl.rooms) || []).forEach((r) => {
-      if (!roomHasClimate(r)) return;
+    for (const r of (fl.rooms || [])) {
+      if (!roomHasClimate(r)) continue;
       const el = document.createElement('div');
       el.className = 'room3d-climate';
       el.innerHTML = '<span class="rn"></span><span class="rv"></span>';
@@ -1635,13 +1783,43 @@ export const View3D = {
         rn: el.querySelector('.rn'),
         rv: el.querySelector('.rv'),
       });
-    });
-
-    this._labelWait = performance.now();   // 本轮标签等待 HA 的起点（超 3s 降级显示，见 updateLabels）
-    this.updateLabels();
+      if (performance.now() - slice >= PHASE_SLICE_MS) { yield 'label'; slice = performance.now(); }
+    }
+    return true;
   },
 
-  updateLabels() {
+  /* 同步驱动（编辑页 / 切层）：一次跑完，行为与旧实现完全一致。 */
+  syncLabels(project) {
+    const it = this._syncLabelPhases(project);
+    let r = it.next();
+    while (!r.done) r = it.next();
+    if (r.value === true) {
+      this._labelWait = performance.now();   // 本轮标签等待 HA 的起点（超 3s 降级显示，见 updateLabels）
+      this.updateLabels();
+    }
+  },
+
+  /* 异步驱动（仅首屏 hold 期间）：逐片让帧 + 输入闸门；代号过期立即退出。 */
+  async syncLabelsAsync(project, gen) {
+    const it = this._syncLabelPhases(project);
+    let r = it.next();
+    while (!r.done) {
+      if (!(await this._yieldForInput(gen))) return;
+      r = it.next();
+    }
+    if (gen !== this._buildGen) return;
+    if (r.value === true) {
+      this._labelWait = performance.now();
+      this.updateLabels();
+    }
+  },
+
+  /* positionsOnly=true：只更新投影定位（left/top/display），跳过所有 HA 状态、
+     文案、插件 labelOf、高亮判定 —— 这些是纯读 + DOM 写、与相机无关的重复活。
+     渲染循环在拖动 / 触摸活跃期用「仅定位」，让标签逐帧跟手移动；停手后再跑
+     一次完整版刷新文案/高亮。定位本身很轻（每标签一次 project + 两次 style），
+     绝不能跟着门控一起跳过 —— 否则就是「松手标签才跳过去」的怪异感。 */
+  updateLabels(positionsOnly = false) {
     /* 标签显示条件:
      *   - 编辑页顶栏关标签 → 全隐藏
      *   - HA 状态还没到（首帧）→ 先隐藏，最多等 3s（等不到就降级显示「无数据」，
@@ -1666,6 +1844,7 @@ export const View3D = {
         el.style.display = '';
         el.style.left = ((v.x + 1) / 2 * w) + 'px';
         el.style.top = ((-v.y + 1) / 2 * h) + 'px';
+        if (positionsOnly) return;   // 定位已更新，温湿度文案等停手再刷
         const info = roomClimate(d, (eid) => HA.getState(eid));
         L.rn.textContent = info.name;
         L.rv.textContent = info.value;
@@ -1687,6 +1866,7 @@ export const View3D = {
       el.style.display = '';
       el.style.left = ((v.x + 1) / 2 * w) + 'px';
       el.style.top = ((-v.y + 1) / 2 * h) + 'px';
+      if (positionsOnly) return;   // 定位已更新，HA 状态/文案/高亮等停手再刷
       const st = HA.getState(d.entityId);
       /* 有状态才用 HA 的 friendly_name；拿不到时门/窗显示类型名，设备不闪现内部 id */
       L.ln.textContent = st ? HA.friendly(d.entityId)
@@ -1880,8 +2060,12 @@ export const View3D = {
     const loop = () => {
       this._loopRaf = requestAnimationFrame(loop);
       if (this.wrap.classList.contains('hidden')) { last = performance.now(); return; }
-      const dt = Math.min(0.1, (performance.now() - last) / 1000);
-      last = performance.now();
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      /* 用户正在点 / 摸 / 拖：跳过每帧可省的轻负载（标签 DOM 读写 + 插件逐帧动画），
+       * 把时间留给事件处理与跟手的 render。controls / render 绝不能停，否则画面冻结。 */
+      const inputActive = isInputActive(this._buildGate.lastInputAt, now);
       this.tickAnchorFx(dt);
       this.tickFly(dt);            // 相机飞行（房间视角）要在 controls.update 之前写位置
       /* 自转意图每帧校正：单点真相是 autoRotateOn，只有飞行 / 平滑取景能临时按住。
@@ -1890,11 +2074,14 @@ export const View3D = {
       if (this.controls) this.controls.autoRotate = this.autoRotateOn && !this._autoHold;
       this.controls.update();
       this.enforceGroundLimit();   // 每帧兜底：拖拽 / 平移 / 飞行 / 自转都不许沉到地面以下
-      if (window.PluginEngine) PluginEngine.tick(dt, this.currentFloorIdx);   // 逐帧动画（暂存层实例跳过，见 plugins.js tick）
+      if (!inputActive && window.PluginEngine) PluginEngine.tick(dt, this.currentFloorIdx);   // 逐帧动画（暂存层实例跳过，见 plugins.js tick）
       /* 走 render() 而不是直接 renderer.render：_building 期间（buildAsync 相位让帧）
          不能把半成品场景画出去，守卫只在 render() 里有 —— 之前这里绕过了它。 */
       this.render();
-      if (this.labels.length) this.updateLabels();
+      /* 标签必须每帧跟随相机：拖动 / 触摸时也只做投影定位（positionsOnly），让标签
+       * 实时贴着设备走，不再「松手才跳过去」。文案 / 状态 / 高亮这些与相机无关的
+       * 重复活留到输入停手后跑一次完整版 —— 兼顾跟手与少算。 */
+      if (this.labels.length) this.updateLabels(inputActive);
     };
     loop();
   },
@@ -1912,6 +2099,12 @@ export const View3D = {
    * 这里只负责「注册过的东西有地方注销」。 */
   dispose() {
     this.stopLoop();
+    this._buildGen++;          // 让进行中的异步重建在下一个让帧点自行退出
+    this._building = false;
+    this._asyncBuild = false;
+    this._holdReveal = false;
+    if (this.wrap) this.wrap.style.visibility = '';
+    this._unbindInputProbe();
     clearTimeout(this._bgReplay);
     clearTimeout(this._bgRetry);
     if (this._domBindings) {

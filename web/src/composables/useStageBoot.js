@@ -154,25 +154,46 @@ export async function startStage3D({
   View3D.setPick(null);           // 首帧无选中（引擎里可能残留上个会话的高亮）
   if (afterInit) await afterInit(project);
 
-  if (project) {
-    const settings = project.settings || {};
-    /* toRaw 直接注入（审计 2.10：与编辑页 useBackground 同一策略 —— 此前两页
-     * 一处深拷贝隔离、一处 toRaw 共享引用，各维护一套拷贝/失效逻辑；
-     * 「reactive 不进引擎」的家规由 toRaw 剥代理保证，引擎读写同一 raw 目标） */
-    PluginEngine.bgOptions = toRaw(settings.backgroundOptions) || {};
-    PluginEngine.bgFields = toRaw(settings.backgroundFields) || {};
-    View3D.rebuild(project, floorIndex());     // 楼层模型 + 标签 + 渲染（统一入口）
-    View3D.frame(DEFAULT_CAM);
+  /* 整段就绪再揭示：hold 期间画布和标签都隐藏、所有 render 被吞。
+   * 否则 rebuildAsync 收尾会把「无背景的房屋」先画一帧并让出屏幕，
+   * 等这里显式 applyBackground 才出背景 —— 用户看到两次跳变。
+   * try/finally 保证构建失败时也解除 hold，不会永久黑屏。 */
+  View3D.holdStage();
+  try {
+    if (project) {
+      const settings = project.settings || {};
+      /* toRaw 直接注入（审计 2.10：与编辑页 useBackground 同一策略 —— 此前两页
+       * 一处深拷贝隔离、一处 toRaw 共享引用，各维护一套拷贝/失效逻辑；
+       * 「reactive 不进引擎」的家规由 toRaw 剥代理保证，引擎读写同一 raw 目标） */
+      PluginEngine.bgOptions = toRaw(settings.backgroundOptions) || {};
+      PluginEngine.bgFields = toRaw(settings.backgroundFields) || {};
+      /* 首屏也走异步重建：卡片虽已上屏，但同步 rebuild 会占满主线程几百 ms~几秒，
+       * 期间点击全部积压（用户看到的就是「卡片看得见、点不动」）。rebuildAsync 逐
+       * 切片让帧 + 输入感知闸门：用户点 / 摸 / 拖时暂停推进，停手再继续。 */
+      await View3D.rebuildAsync(project, floorIndex());
+      View3D.frame(DEFAULT_CAM);
 
-    const bgId = settings.background || '';
-    if (background && bgId && PluginEngine.applyBackground(bgId, View3D) === true) View3D.syncBgKey();
+      const bgId = settings.background || '';
+      if (background && bgId && PluginEngine.applyBackground(bgId, View3D) === true) View3D.syncBgKey();
 
-    if (afterRebuild) await afterRebuild(project);
+      if (afterRebuild) await afterRebuild(project);
 
-    /* 光照控制器：房间 mesh 已重建、插件实例已生成，此时接管才不会丢亮度。
-     * 它自己注册 HA change（首次全量快照直接到位），两页共用同一份口径。 */
-    initLighting(project, floorIndex);
+      /* 光照控制器：房间 mesh 已重建、插件实例已生成，此时接管才不会丢亮度。
+       * 它自己注册 HA change（首次全量快照直接到位），两页共用同一份口径。 */
+      initLighting(project, floorIndex);
+
+      /* 隐藏期预编译 shader + 预热一帧：把「首次真渲染」的同步编译成本从揭示那一帧
+       * 挪走。必须在所有场景变更（背景 / 机位 / 光照快照）之后编译，否则后改材质会让
+       * 刚编译的 program 失效。仍处 hold（画布不可见 + _building=true），用户看到的是
+       * 加载轮播；编译完 revealStage 那帧只剩合成上屏，不再顿一下。内部过输入闸门。 */
+      await View3D.precompileAsync();
+    }
+  } finally {
+    View3D.revealStage();
   }
 
+  /* reveal 已同步画好完整首帧，再让一帧给浏览器合成上屏，然后才起循环 —— 
+   * 否则 startLoop 首帧会和 reveal 背靠背挤在同一条任务里，GPU 命令排队又顿一下。 */
+  await new Promise((res) => requestAnimationFrame(res));
   View3D.startLoop();
 }

@@ -210,7 +210,7 @@ test('gestureState 是模块单例：指令读到的就是 PanelApp 写的那份
   assert.equal(m.calls(), 0);
 });
 
-/* —— { tap, long } 对象 binding（左上角房子图标：点=设置页，长按=切 2D/3D）——
+/* —— { tap, long } 对象 binding（指令通用能力：轻点 / 长按各走各的回调）——
  * 回归 2026-12-09 事故：updated 钩子拿对象 binding 与 st.handler(函数) 直接比，
  * 恒不相等 → 每次重渲染把 handler 覆盖成空函数。症状正是「长按有用、轻点没反应」。 */
 function mountPair() {
@@ -225,7 +225,7 @@ function mountPair() {
     el, dir,
     taps: () => taps,
     longs: () => longs,
-    /* 模拟 Vue 的 patch：houseTap 是 computed，每次求值返回**新对象** */
+    /* 模拟 Vue 的 patch：对象 binding 每次求值返回**新对象** */
     repatch() {
       dir.updated(el, { value: { tap: () => { taps++; }, long: () => { longs++; } } });
     },
@@ -247,7 +247,7 @@ test('对象 binding：重渲染后长按走 long，抬手不再补一次 tap', 
   p.repatch();
   p.el.fire(PN);
   t.mock.timers.tick(500);            // 越过 LONG_PRESS_MS
-  assert.equal(p.longs(), 1, '长按切 2D/3D 不受影响');
+  assert.equal(p.longs(), 1, '长按回调不受影响');
   p.el.fire(PU);
   assert.equal(p.taps(), 0, '长按已执行，抬手不能又弹设置页');
 });
