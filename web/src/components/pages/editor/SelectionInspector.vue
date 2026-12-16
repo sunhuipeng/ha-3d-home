@@ -106,7 +106,7 @@
        没有 entityId / click 语义，整块不渲染；文案差异由下方 computed 按 kind 分派。 -->
   <template v-if="hasDeviceContract">
     <div class="sp-sec"><h4>设备绑定</h4>
-      <div class="sp-row"><label>实体</label><entity-input placeholder="未绑定 · 搜索切换" :model-value="selItem.entityId || ''" @update:model-value="setProp('entityId', $event, 'str')"></entity-input></div>
+      <div class="sp-row"><label>实体</label><entity-input placeholder="未绑定 · 搜索切换（全局，不限域）" :limit="0" :model-value="selItem.entityId || ''" @update:model-value="setProp('entityId', $event, 'str')"></entity-input></div>
       <div class="bind-meta">
         <span class="bm" v-if="selItem.name" :title="selItem.name">名称 {{ selItem.name }}</span>
         <span class="bm st" v-if="devState" :title="devState">状态 {{ devState }}</span>

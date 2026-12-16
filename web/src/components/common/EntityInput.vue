@@ -34,6 +34,10 @@ export default {
     modelValue: { type: String, default: '' },
     placeholder: { type: String, default: 'sensor.xxx' },
     domains: { type: Array, default: null },   // 可选: 只搜这些域（如 ['binary_sensor']）
+    /* 下拉最多显示条数：默认 8（历史行为，各绑定框沿用）；传 0 表示放开全局、不截断。
+       主实体框传 0 —— 搜"楼梯间"这类宽泛词能匹配几十个实体，若仍截断到 8 条，
+       switch 域会按 entity_id 字母序被挤到后面（如第 46 位）而永远搜不到。 */
+    limit: { type: Number, default: 8 },
   },
   emits: ['update:modelValue', 'enter'],
   data() {
@@ -56,15 +60,28 @@ export default {
     search() {
       const q = (this.text || '').toLowerCase();
       const all = (window.HA ? HA.all() : []);
-      this.items = all
-        .filter((s) => {
-          if (!s || !s.entity_id) return false;
-          if (this.domains && this.domains.length && !this.domains.includes(s.entity_id.split('.')[0])) return false;
-          if (!q) return true;
-          const name = (s.attributes && s.attributes.friendly_name) || '';
-          return s.entity_id.toLowerCase().includes(q) || String(name).toLowerCase().includes(q);
-        })
-        .slice(0, 8);
+      const matched = all.filter((s) => {
+        if (!s || !s.entity_id) return false;
+        if (this.domains && this.domains.length && !this.domains.includes(s.entity_id.split('.')[0])) return false;
+        if (!q) return true;
+        const name = (s.attributes && s.attributes.friendly_name) || '';
+        return s.entity_id.toLowerCase().includes(q) || String(name).toLowerCase().includes(q);
+      });
+      /* 相关度排序：完全相等 > 名称前缀 > 名称包含 > ID 前缀 > ID 包含。
+         避免宽泛词（如"楼梯间"）下目标实体按字母序被埋在第 46 位。稳定排序保留同级原序。 */
+      if (q) {
+        const score = (s) => {
+          const id = (s.entity_id || '').toLowerCase();
+          const name = String((s.attributes && s.attributes.friendly_name) || '').toLowerCase();
+          if (id === q || name === q) return 0;
+          if (name.startsWith(q)) return 1;
+          if (name.includes(q)) return 2;
+          if (id.startsWith(q)) return 3;
+          return 4;
+        };
+        matched.sort((a, b) => score(a) - score(b));
+      }
+      this.items = this.limit > 0 ? matched.slice(0, this.limit) : matched;
     },
     /* 下拉定位：JS 计算 + position:fixed，视口内钳制，永不超出屏幕或被容器裁剪 */
     place() {

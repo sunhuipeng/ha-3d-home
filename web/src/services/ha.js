@@ -451,7 +451,12 @@ export const HA = {
     const spec = pe.instanceClickSpec(obj, type);   // 不可点 → 直接返回
     if (!spec) return;
     const entDomain = () => (String(obj.entityId || '').includes('.') ? String(obj.entityId).split('.')[0] : null);
-    const domain0 = spec.domain || entDomain();
+    /* 域的来源（见 PluginEngine.clickSpec 的 domainDeclared）:
+     *   插件显式声明 → 尊重（如 speaker 的 media_player.media_play）；
+     *   框架回退的插件类型域 → 让位给绑定实体域。灯常被绑到 switch.*，
+     *   若仍发 light.turn_off，服务端按域一致性跳过 → 有 WS 事件但状态不变。 */
+    const ent = entDomain();
+    const domain0 = spec.domainDeclared ? spec.domain : (ent || spec.domain);
     let on = spec.on || 'toggle';
     let off = spec.off || 'toggle';
     let label = spec.label;

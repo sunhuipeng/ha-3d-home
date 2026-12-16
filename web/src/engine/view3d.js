@@ -13,6 +13,7 @@
  *   - 业务状态（GLB 缓存 / 原型贴图 / 光源池）跨重建常驻、不随 dispose 释放 —— 这是
  *     有意设计（复用省上传），dispose 只管「注册过的东西有地方注销」。
  */
+import { toRaw } from 'vue';
 import * as THREE from 'three';
 import { Evaluator, Brush, ADDITION, SUBTRACTION } from 'three-bvh-csg';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -549,6 +550,11 @@ export const View3D = {
 
   *_buildPhases(project, floorIdx, opts) {
     if (!this.webglOk) return;
+    /* 统一剥掉 Vue 响应式代理：首屏 startStage3D 收到的是 fetchProject() 的原始对象，
+     * 切层时页面传的是 this.project（代理）。若不过滤，下面的 `_cacheProject !== project`
+     * 每次切层都会误判成「换项目」，清掉全部楼层缓存并整屋重建——这就是切层卡顿的根因。
+     * 引擎只认原始 project 引用，页面数据仍走代理，两边互不干扰。 */
+    project = toRaw(project);
     /* keepView: 同一楼层内的「数据微调重建」（属性面板改数值、撤销…）保留用户当前
      * 环绕中心，不把 controls.target 拉回户型包围盒中心 —— 否则右键平移过视角后，
      * 一改参数画面就跳回房子中心。进 3D / 切楼层 / 显式取景仍走默认（回中）。 */

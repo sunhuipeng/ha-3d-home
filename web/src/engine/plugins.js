@@ -1150,10 +1150,15 @@ export const PluginEngine = {
      * 家具与门窗同理：CLICK_DEFAULTS 不含 furniture ⇒ 插件不声明 click 时 clickSpec 返回 null，
      * 即「默认不可点」，不会误发 furniture.* 服务。 */
     const nonDomain = type === 'door' || type === 'window' || type === 'furniture';
+    const declared = declaredDomain(raw.on) || declaredDomain(raw.off);
     return {
-      domain: nonDomain
-        ? (declaredDomain(raw.on) || declaredDomain(raw.off))
-        : (declaredDomain(raw.on) || declaredDomain(raw.off) || (def && def.type) || type),
+      /* domain 有两个来源，发服务时必须区别对待（见 HA.toggle）:
+       *   declared=true  → 插件在 click.on/off 里显式写了 domain（如 media_play→media_player），
+       *                    必须尊重，即使绑定实体是别的域；
+       *   declared=false → domain 只是框架从 def.type/type 回退出的「同类默认」，绑定实体域
+       *                    不同（灯绑到 switch.*）时应让位给实体域。 */
+      domainDeclared: !!declared,
+      domain: declared || (nonDomain ? '' : ((def && def.type) || type)),
       on: svc(raw.on, 'toggle'),
       off: svc(raw.off, 'toggle'),
       label: raw.label || '开 / 关',
