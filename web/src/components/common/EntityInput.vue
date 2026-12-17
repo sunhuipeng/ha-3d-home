@@ -34,10 +34,10 @@ export default {
     modelValue: { type: String, default: '' },
     placeholder: { type: String, default: 'sensor.xxx' },
     domains: { type: Array, default: null },   // 可选: 只搜这些域（如 ['binary_sensor']）
-    /* 下拉最多显示条数：默认 8（历史行为，各绑定框沿用）；传 0 表示放开全局、不截断。
-       主实体框传 0 —— 搜"楼梯间"这类宽泛词能匹配几十个实体，若仍截断到 8 条，
-       switch 域会按 entity_id 字母序被挤到后面（如第 46 位）而永远搜不到。 */
-    limit: { type: Number, default: 8 },
+    /* 下拉显示条数：默认 0 = 不限制，全部匹配结果都列出。
+       搜"楼梯间"这类宽泛词能匹配几十个实体，若截断到 8 条，switch 域会按
+       entity_id 字母序被挤到后面而永远搜不到。传正数可按需限制（保留该能力）。 */
+    limit: { type: Number, default: 0 },
   },
   emits: ['update:modelValue', 'enter'],
   data() {

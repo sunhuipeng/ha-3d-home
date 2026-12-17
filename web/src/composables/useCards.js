@@ -75,6 +75,28 @@ export function useCards(opts) {
    * 若 entities 为空时建树，标题会固化成实体 id 的可读形式，之后再修不回来。 */
   const haReady = computed(() => haStore.entityCount > 0);
 
+  /* 卡片标题的即时性：friendly_name 改名只改 attributes，不改实体数量，haReady
+   * 不会触发；tree 若不看名字，就会把旧标题固化在结构里（值树只重算 _value/_on，
+   * 不重算 title）。这里把「当前楼层所有绑定实体的可读名」压成一个签名：
+   * 名字真变了才换引用、触发 tree 重建；普通开关/数值推送签名不变，不会重建树。
+   * window.HA.getState 读的是非响应式 Map，必须显式 void entityVersion 建依赖。 */
+  const nameSig = computed(() => {
+    void haStore.entityVersion;
+    const ha = HA();
+    const fl = getFloor();
+    if (!ha || !ha.getState || !fl) return '';
+    return ['devices', 'doors', 'windows']
+      .reduce((acc, key) => acc.concat(fl[key] || []), [])
+      .map((it) => {
+        const eid = it && it.entityId;
+        if (!eid) return '';
+        const st = ha.getState(eid);
+        const fn = st && st.attributes && st.attributes.friendly_name;
+        return eid + '=' + (typeof fn === 'string' ? fn : '');
+      })
+      .join('|');
+  });
+
   const isOnOf = (eid) => {
     const ha = HA();
     if (!ha) return false;
@@ -140,6 +162,7 @@ export function useCards(opts) {
    * 三种选中态（全屋 / 房间 / 设备）都产出同一种 list 卡，区别只在塞进哪些设备。 */
   const tree = computed(() => {
     void haReady.value;             // 实体从无到有时重建一次（见 haReady 注释）
+    void nameSig.value;             // friendly_name 改名 → 重建，卡片标题即时跟随
     void catalogStore.pluginItems;  // 插件注册完成的信号：PluginEngine.loadAll 之后
                                     // refreshPlugins() 会换掉这个数组引用 —— 没有它，
                                     // 树的重建依赖全靠「loadAll 先于 startHA」的时序巧合

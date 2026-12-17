@@ -58,7 +58,7 @@
         @set-project-name="setProjectName" @set-floor-height="setFloorHeight" @set-floor-name="setFloorName"
         @add-floor="addFloor" @copy-floor="copyFloor" @del-floor="delFloor" @set-weather="setWeather"
         @set-weather-effects="setWeatherEffects"
-        @set-card="setCard" @add-card="addCard" @remove-card="removeCard"
+        @set-card="setCard" @add-card="addCard" @remove-card="removeCard" @move-card="moveCard"
         @open-disp-cfg="openDispCfg" />
 
       <!-- 分支六：选中对象的属性编辑（样式 / 参数 / 家具 / 3D 位置 / 绑定 / 点击控制）。
@@ -474,6 +474,14 @@ export default {
     removeCard(i) {
       const cards = this.cur.display.dataCards || [];
       cards.splice(i, 1);
+      this.dirty();
+    },
+    /* 数据卡排序：dir=-1 上移一位，dir=1 下移一位；越界不动 */
+    moveCard(i, dir) {
+      const cards = this.cur.display.dataCards || [];
+      const j = i + dir;
+      if (j < 0 || j >= cards.length) return;
+      const tmp = cards[i]; cards[i] = cards[j]; cards[j] = tmp;
       this.dirty();
     },
     setWeather(v) { this.project.settings.weatherEntity = String(v || '').trim(); this.dirty(); },

@@ -36,8 +36,9 @@
       <button title="全屏" v-if="!inApp" v-tap="fullscreen"><i class="mdi mdi-fullscreen"></i></button>
     </div>
 
-    <!-- 实时数据卡：仅宽屏，挂在顶栏正下方（top:100% 跟随顶栏实际高度，不写死坐标） -->
-    <div class="p-hud" id="tv-zone-hud" v-if="wide && hudCards.length">
+    <!-- 实时数据卡：宽屏挂在顶栏下方左侧（完整名字+数值）；窄屏只留数值、移到右侧，
+         定位统一 top:100% 跟随顶栏实际高度，不写死坐标（窄屏样式见下方 media query）。 -->
+    <div class="p-hud" id="tv-zone-hud" v-if="hudCards.length">
       <div class="p-dcard" v-for="c in hudCards" :key="c.eid"
         :class="{ act: activeEid === c.eid }"
         @mouseenter="onEnter(c.eid)" @mouseleave="onLeave"
@@ -227,6 +228,21 @@ button.ph-ico.act:focus-visible { outline: 2px solid var(--blue); outline-offset
 @media (max-width: 767px), (max-width: 1023px) and (max-height: 449px), (max-width: 1023px) and (max-aspect-ratio: 1299/1000) {
   /* 窄屏不显示设备标签，也就没有标签开关：按统一口径，点设备模型直接执行动作 */
   .ph-tools .ph-labels { display: none; }
+
+  /* 窄屏实时数据卡：从顶栏下方左侧移到右侧，且只保留数值（隐藏设备名）。
+     顶栏右侧是工具按钮（约 4×34px），数据卡挂在顶栏正下方、贴右边缘，不与之重叠。 */
+  .p-hud {
+    left: auto; right: 10px; top: 100%; margin-top: 8px;
+    align-items: flex-end;              /* 各卡右对齐（flex-direction 仍是 column） */
+    max-width: 120px; gap: 6px;
+  }
+  .p-dcard { min-width: 0; padding: 7px 12px; }
+  .p-dcard .k { display: none; }         /* 窄屏只留数字+单位 */
+  .p-dcard .v { font-size: 18px; }
+  /* 窄屏只显示前两张卡（第 3 张起隐藏）；宽屏不限。数据仍全量在 DOM，只是视觉隐藏 */
+  .p-dcard:nth-child(n+3) { display: none; }
+  /* 窄屏不显示历史曲线：数据卡只作数值展示，点按也不弹悬浮图 */
+  .p-dcard-hist { display: none; }
 }
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 450px) and (min-aspect-ratio: 13/10) {
   /* 宽屏顶栏回到网格左上角（不再浮在 3D 上） */
