@@ -27,6 +27,19 @@ const HB_TIMEOUT = 5000;      // ping 发出后 5s 一个字节都没回来 → 
 const STALE_MS = 45000;       // 回前台时距上次收包超过 3 个周期 → 强制重连
 const RESUME_DEBOUNCE = 250;  // visibilitychange / focus / online 会在同一次回前台叠加触发
 
+/* 页面是否处于后台（浏览器标签隐藏，或桌面壳原生窗口被收起）。
+ * 桌面壳（macOS NSPanel orderOut / makeKeyAndOrderFront）会显式更新
+ * window.__ha3dHost.visible 并派发 ha3d:host-visibility；有宿主标记时以它为准，
+ * 普通浏览器/手机 WebView 退回 document.hidden。
+ * 关键点：WebKit 在窗口不可见/App Nap 时只冻结渲染和定时器，不会替页面停掉
+ * WebSocket；隐藏期间若不断开连接，帧会积压到重新显示时一次性派发。 */
+function pageHidden() {
+  if (typeof window !== 'undefined' && window.__ha3dHost) {
+    return window.__ha3dHost.visible === false;
+  }
+  return typeof document !== 'undefined' && document.hidden === true;
+}
+
 export const HA = {
   ws: null,
   /* 连接配置镜像已删（审计 1.15）：loadConfig 的返回值即唯一出处，
@@ -50,6 +63,10 @@ export const HA = {
   _retryStep: 0,
   _lastRx: 0,
   _resumeAt: 0,
+  /* 隐藏期间主动挂起实时连接（见 suspend/resume）；恢复时以最新全量快照对齐，
+     不重放隐藏期间积压的旧 diff。_resumedAt 用于合并同一次显示触发的多个可见事件。 */
+  _suspended: false,
+  _resumedAt: 0,
   _hbTimer: null,
   _hbTimeout: null,
   _hbPending: false,
@@ -101,7 +118,16 @@ export const HA = {
     this._started = true;
     this.close();
     clearTimeout(this._retry);
+    this._retry = null;
     this.demo = false;
+    /* 首次加载时窗口可能本来就是隐藏的（桌面壳启动时就预创建了隐藏浮层）：
+       先不建连，等可见事件 resume() 再连，避免整个隐藏期都在积压推送。 */
+    if (pageHidden()) {
+      this._suspended = true;
+      this.setStatus('connecting', '连接中…');
+      return;
+    }
+    this._suspended = false;
     this.setStatus('connecting', this._reconnecting ? '重连中…' : '连接中…');
     this._lastRx = Date.now();   // 握手窗口内先别被判成僵尸
     /* 不再预判「是否已配置」：直接连服务端代理，未配置时服务端会以关闭码
@@ -275,6 +301,7 @@ export const HA = {
    * 旧实现既不会重连、也不会有任何状态变化；靠 _lastRx 与心跳把它认出来。 */
   reconnectNow() {
     if (!this._started || this.demo || this._authInvalid) return;
+    if (pageHidden()) { this.suspend(); return; }
     const now = Date.now();
     if (now - this._resumeAt < RESUME_DEBOUNCE) return;   // 同一次回前台只处理一次
     this._resumeAt = now;
@@ -285,6 +312,55 @@ export const HA = {
     this._retryStep = 0;
     this._reconnecting = true;
     this.connect();     // connect() 内部 close() 会顺手关掉僵尸 socket
+  },
+
+  /* 页面 / 宿主窗口隐藏：主动断开实时连接，保留已加载的 entities 与 3D 场景。
+   * macOS 下 NSPanel orderOut 后 App Nap / WebKit 隐藏页节流会冻结渲染和定时器，
+   * 但 WebSocket 连接不会停：ha3d-ha 的高频状态 diff 会积压在 WebContent / 代理
+   * 发送缓冲区里，重新显示时一次性补跑，卡片数值就会按旧时间线快速闪动。
+   * 隐藏时断开、显示时重连，只拉一份最新全量快照，不重放隐藏期间的增量。 */
+  suspend() {
+    if (!this._started || this.demo || this._authInvalid) return;
+    if (this._suspended && !this.ws) { clearTimeout(this._retry); return; }
+    this._suspended = true;
+    clearTimeout(this._retry);
+    this._retry = null;
+    clearTimeout(this._failTimer);
+    this._failTimer = null;
+    this.stopHeartbeat();
+    this._flushPending('页面已隐藏');
+    const ws = this.ws;
+    this.ws = null;
+    this.connected = false;
+    if (ws) {
+      /* 先摘回调再关：隐藏期间的 close 不触发 onclose 重连退避 */
+      try { ws.onmessage = null; ws.onclose = null; ws.onerror = null; ws.close(); } catch (e) {}
+    }
+  },
+
+  /* 页面 / 宿主窗口重新可见：立即重连并等最新全量快照。
+   * force=true 时即使之前没收到隐藏事件也强制重连一次（清掉可能残留的旧帧队列）；
+   * visibilitychange 与桌面壳宿主事件可能同时到达，用 _resumedAt 合并为一次。 */
+  resume(force = false) {
+    const wasSuspended = this._suspended;
+    this._suspended = false;
+    if (!this._started || this.demo || this._authInvalid) return;
+    if (pageHidden()) { this._suspended = wasSuspended; return; }
+    const now = Date.now();
+    const justResumed = this._resumedAt > 0 && (now - this._resumedAt) < 1000;
+    if (justResumed && !wasSuspended) return;
+    if (wasSuspended || force) {
+      this._resumedAt = now;
+      clearTimeout(this._retry);
+      this._retry = null;
+      clearTimeout(this._failTimer);
+      this._failTimer = null;
+      this._retryStep = 0;
+      this._reconnecting = true;
+      this.connect();
+      return;
+    }
+    this.reconnectNow();
   },
 
   /* ---------------- 心跳：识别不发 onclose 的假连接 ----------------
@@ -304,7 +380,7 @@ export const HA = {
   _ping() {
     const ws = this.ws;
     if (!this.connected || !ws || ws.readyState !== 1) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
+    if (pageHidden()) return;
     if (this._hbPending) return;
     this._hbPending = true;
     this._hbTimeout = setTimeout(() => {
@@ -502,13 +578,22 @@ export const HA = {
 /* 暴露到 window: 其它模块（插件引擎/实体搜索组件）用 window.HA 做特性检测 */
 window.HA = HA;
 
-/* 回前台 / 网络恢复的全局监听（模块单例，只注册一次）。
- * 空壳 App 的 WebView 在后台会暂停 JS 定时器，旧的 4s 重连定时器不会按时跑；
- * 这里在可见 / 联网 / 获得焦点 / bfcache 恢复时直接 reconnectNow()，绕过退避等待。
- * _started 由 connect() 置位，避免首屏 pageshow / focus 抢在 bootStage 之前连第二次。
- * 纯前端改动，不需要 App 壳配合；壳日后若也发 resume 事件，防抖会合并重复触发。 */
+/* 页面显隐 / 桌面壳宿主可见性 / 网络恢复的全局监听（模块单例，只注册一次）。
+ * - 隐藏（标签页不可见 / macOS 浮层被 orderOut / App Nap 节流）→ suspend() 主动断开
+ *   WebSocket，避免隐藏期间的增量堆积到重新显示时一次性补跑；
+ * - 可见 → resume() 立即重连并等最新全量快照（10s 内多个可见事件只重连一次）；
+ * - 桌面壳事件 ha3d:host-visibility 由原生窗口显隐时派发，force=true 强制丢弃旧队列。
+ * _started 由 connect() 置位，避免首屏 pageshow / focus 抢在 bootStage 之前连第二次。 */
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) HA.reconnectNow(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) HA.suspend();
+    else HA.resume(false);
+  });
+  window.addEventListener('ha3d:host-visibility', (ev) => {
+    const visible = !!(ev && ev.detail && ev.detail.visible);
+    if (visible) HA.resume(true);
+    else HA.suspend();
+  });
   window.addEventListener('online', () => HA.reconnectNow());
   window.addEventListener('focus', () => HA.reconnectNow());
   window.addEventListener('pageshow', (ev) => { if (ev && ev.persisted) HA.reconnectNow(); });
