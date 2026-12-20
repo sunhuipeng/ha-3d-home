@@ -66,7 +66,12 @@ export default {
   box-shadow: 0 1px 4px rgba(31, 45, 71, .09), 0 1px 0 var(--card-inset) inset;
   text-align: left; transition: background .16s, border-color .16s, box-shadow .16s, transform .12s;
 }
-.dc-chip:hover:not(.dis) { border-color: var(--card-border); background: var(--card-chip-hover); box-shadow: 0 2px 7px rgba(31, 45, 71, .13); }
+/* hover 反馈只在真正有悬停能力的设备（鼠标 / 触控板）生效。
+   触屏 WebView 里 :hover 会在点按后粘滞，让「关」的胶囊停在比未激活略亮的底色上，
+   看着像多出一个"半开"的中间态（业务上其实只有开 / 关两态）。故隔离到桌面。 */
+@media (hover: hover) {
+  .dc-chip:hover:not(.dis) { border-color: var(--card-border); background: var(--card-chip-hover); box-shadow: 0 2px 7px rgba(31, 45, 71, .13); }
+}
 .dc-chip:active:not(.dis) { transform: translateY(1px); }
 .dc-chip:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 /* 左端设备图标：三形态统一 15px、颜色跟名字（开态随名字变蓝）；SVG 内容 :deep 压尺寸 */
@@ -82,7 +87,9 @@ export default {
   background: var(--dot-idle); transition: background .16s, box-shadow .16s;
 }
 .dc-chip.on { background: var(--on-bg); border-color: var(--on-line); box-shadow: 0 2px 8px var(--on-shadow); }
-.dc-chip.on:hover:not(.dis) { background: var(--on-bg-hover); border-color: var(--on-line); }
+@media (hover: hover) {
+  .dc-chip.on:hover:not(.dis) { background: var(--on-bg-hover); border-color: var(--on-line); }
+}
 .dc-chip.on .dc-chip-name { color: var(--on-ink); font-weight: 600; }
 .dc-chip.on .dc-chip-dot { background: var(--on-ink); box-shadow: 0 0 0 3px var(--on-glow); }
 .dc-chip.dis { opacity: .45; cursor: not-allowed; }
